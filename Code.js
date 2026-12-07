@@ -1,3 +1,9 @@
+function signInProblem_(message) {
+  const error = new Error(message);
+  error.safeSignInMessage = message;
+  return error;
+}
+
 function doGet(e) {
   const page = HtmlService.createTemplateFromFile("Index");
   page.sessionKey = "";
@@ -6,7 +12,7 @@ function doGet(e) {
     try {
       page.sessionKey = finishSignIn_(e.parameter);
     } catch (error) {
-      page.signInError = "Sign-in did not complete. Please sign in again.";
+      page.signInError = error.safeSignInMessage || "Apps Script could not finish sign-in. Ask the project owner to check the deployment authorization.";
     }
   }
   return page.evaluate().setTitle("EZ-Ensemble");
@@ -42,7 +48,7 @@ const columns_ = ['Instrument', 'Tone', 'Pitch', 'Rhythm'];
 function microsoftConfig_() {
   const p = PropertiesService.getScriptProperties().getProperties();
   if (!p.MS_CLIENT_ID || !p.MS_CLIENT_SECRET || !p.MS_TENANT_ID)
-    throw new Error('Microsoft sign-in needs an Entra app registration. Set MS_CLIENT_ID, MS_CLIENT_SECRET and MS_TENANT_ID in Script Properties.');
+    throw signInProblem_('Microsoft sign-in needs an Entra app registration. Set MS_CLIENT_ID, MS_CLIENT_SECRET and MS_TENANT_ID in Script Properties.');
   return p;
 }
 
@@ -66,24 +72,26 @@ function finishSignIn_(query) {
   try {
     role = cache.get(key);
     if (!/^[a-f0-9-]{72}$/i.test(query.state || '') || !['student', 'teacher'].includes(role))
-      throw new Error('This sign-in link expired or was already used. Open the web app to start again.');
+      throw signInProblem_('This sign-in link expired or was already used. Open the web app to start again.');
     cache.remove(key);
   } finally {
     lock.releaseLock();
   }
-  if (!query.code) throw new Error('Microsoft sign-in was canceled. Open the app and try again.');
+  if (!query.code) throw signInProblem_('Microsoft did not grant access. Start again and check the account and consent prompt.');
   const p = microsoftConfig_();
   const token = UrlFetchApp.fetch('https://login.microsoftonline.com/' + encodeURIComponent(p.MS_TENANT_ID) + '/oauth2/v2.0/token',
     {method:'post', muteHttpExceptions:true, payload:{client_id:p.MS_CLIENT_ID, client_secret:p.MS_CLIENT_SECRET,
       grant_type:'authorization_code', code:query.code, redirect_uri:ScriptApp.getService().getUrl()}});
-  if (token.getResponseCode() !== 200) throw new Error('Microsoft could not complete sign-in. Check the registered redirect URI and client secret.');
-  const profile = JSON.parse(UrlFetchApp.fetch('https://graph.microsoft.com/v1.0/me?$select=displayName,userPrincipalName,mail',
-    {headers:{Authorization:'Bearer ' + JSON.parse(token.getContentText()).access_token}}).getContentText());
+  if (token.getResponseCode() !== 200) throw signInProblem_('Microsoft could not complete sign-in. Check the registered redirect URI and client secret.');
+  const profileResponse = UrlFetchApp.fetch('https://graph.microsoft.com/v1.0/me?$select=displayName,userPrincipalName,mail',
+    {muteHttpExceptions:true, headers:{Authorization:'Bearer ' + JSON.parse(token.getContentText()).access_token}});
+  if (profileResponse.getResponseCode() !== 200) throw signInProblem_('Microsoft Graph could not read the signed-in profile. Check the delegated User.Read permission.');
+  const profile = JSON.parse(profileResponse.getContentText());
   const email = [profile.userPrincipalName, profile.mail]
     .filter(value => typeof value === 'string')
     .map(value => value.toLowerCase())
     .find(value => demoAccounts_.includes(value));
-  if (!email) throw new Error('Choose the personal Microsoft account or Bergen account registered for this private demo.');
+  if (!email) throw signInProblem_('The email Microsoft returned is not approved in this deployment. Choose an approved Microsoft account or ask the owner to check its primary email.');
   const sessionKey = Utilities.getUuid() + Utilities.getUuid();
   cache.put('scorer:' + sessionKey, JSON.stringify({name:profile.displayName,email:email, role:role}), 3600);
   return sessionKey;
