@@ -36,7 +36,7 @@ function initializeDemo() {
   setupDemo_();
 }
 
-const demoAccounts_ = ['enricsoni14@gmail.com', 'enrson27@bergen.org', 'ianpena477@gmail.com', 'alexsanfiz00@gmail.com'];
+const demoAccounts_ = ['enricsoni14@gmail.com', 'enrson27@bergen.org', 'ianpena477@gmail.com', 'alexsanfiz00@gmail.com', 'ianpena001@icloud.com'];
 const columns_ = ['Instrument', 'Tone', 'Pitch', 'Rhythm'];
 
 function microsoftConfig_() {
