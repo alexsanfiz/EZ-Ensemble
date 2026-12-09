@@ -17,10 +17,10 @@ Account records and verified identity mappings are stored in Apps Script Propert
 ## Current interface
 
 - Teacher: Overview, Auditions, Roster, Seating, and Settings. Auditions and the roster show students across ensembles. Ensemble tabs appear only on Seating. Settings contains ensemble management.
-- Teacher seating: separate ensemble drafts, generated placements, drag-and-drop ordering within instrument sections, staff comments, printing, and publishing. Seat movement inserts the student at the new position and shifts the intervening students; it does not swap two seats. Touch dragging and Alt + arrow keys also support moving a student.
+- Teacher seating: separate ensemble drafts, generated placements, drag-and-drop ordering within instrument sections, staff comments, date-based attendance, a matching text list, PDF printing, CSV export, and publishing. Seat movement inserts the student at the new position and shifts the intervening students; it does not swap two seats. Touch dragging and Alt + arrow keys also support moving a student.
 - Student: Overview, Ensembles, My results, and My profile. Students have no seating route or seating overview card.
 - Both roles: the top-right name opens Account. The global ensemble dropdown and season label are removed.
-- Music library, score/seat exports, attendance, text seating lists, placement-rule settings, and browser backup controls are removed from the interface. Draft-seat and chair counters and the long generation explanation are also removed.
+- Music library, score exports, placement-rule settings, and browser backup controls are removed from the interface. Draft-seat and chair counters and the long generation explanation are also removed.
 
 ## Data and stack
 
@@ -55,3 +55,19 @@ Students may register for the same ensemble once per profile instrument. Already
 The seating generator reads the accepted roster, groups students by instrument or voice part, sorts each section by total audition score from highest to lowest, and uses alphabetical order for ties. For sections of at least four, a leading freshman is moved behind the highest-scoring available non-freshman. If everyone is a freshman, the original order remains. Each accepted student gets one numbered seat. Current scores are prototype fixtures, not an AI ranking or a live Sheets query. The model currently stores one audition score per student; multiple registrations do not yet create separate instrument-specific score histories.
 
 Drag-and-drop edits the draft order only. Regenerating replaces the draft order; publishing takes a separate snapshot. The interface uses title capitalization for headings, navigation, summary labels, and table headings.
+
+
+## Seating Views, Attendance, and Exports
+
+Every teacher seating chart has Chart, Text List, and Attendance views. The text list shows exactly the same full names, sections, and seat numbers as the current draft. Attendance is saved per ensemble and rehearsal date, with Present, Absent, Late, Excused, and Not Recorded choices; Mark All Present updates the current chart’s students.
+
+Print PDF downloads a landscape PDF containing the visual chart followed by a full-name seating list. Open the downloaded file to print it. PDF generation runs in the browser with jsPDF 4.2.1; no student data is sent to a PDF service. Export CSV downloads the current ensemble’s seating assignments with ensemble and student identifiers, section, seat, and resolution status. Neither export includes private staff comments.
+
+Equal audition totals within the same accepted ensemble section are marked Staff Resolution Needed on each tied student. The label appears on the chart, in the text list and relevant staff tables, and in PDF/CSV output. Dragging changes seat order but does not clear an equal-score flag; score ties remain visible for staff review.
+
+
+## Registration Warnings
+
+The default student’s Flute audition total is 88/100, above Symphony Orchestra’s suggested minimum of 85 and below Wind Ensemble’s 90. Existing unchanged default totals of 92 migrate to 88 once; customized scores are retained.
+
+Ensemble cards display a below-minimum or missing-score warning for the student’s scored instrument. The registration dialog evaluates the selected instrument and updates its warning when the selection changes. A second instrument without a recorded audition receives the missing-score warning. Both warnings explicitly allow the student to submit; the profile-instrument restriction and duplicate-registration checks still apply.

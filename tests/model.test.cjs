@@ -138,3 +138,122 @@ assert.throws(() => M.withdraw(registrations, "a1"), /pending/);
 console.log(
   "Passed: multiple instruments per ensemble, duplicate and profile validation, and independent withdrawals.",
 );
+
+const chartFeatures = M.seed();
+chartFeatures.charts.orchestra = M.generate(chartFeatures, "orchestra");
+chartFeatures.charts.band = M.generate(chartFeatures, "band");
+const tied = M.tieIds(chartFeatures, "orchestra");
+assert(
+  tied.includes("BCA-005") && tied.includes("BCA-006"),
+  "both tied students are flagged",
+);
+assert(!tied.includes("BCA-002"), "unique scores are not flagged");
+assert(
+  !M.tieIds(chartFeatures, "band").includes("BCA-005"),
+  "ties stay within the ensemble",
+);
+const rows = M.seatingRows(chartFeatures, "orchestra");
+assert.equal(rows.length, chartFeatures.charts.orchestra.length + 1);
+assert.equal(
+  rows.find((row) => row[2] === "BCA-005")[6],
+  "Staff Resolution Needed",
+);
+M.setAttendance(chartFeatures, "orchestra", "2026-12-09", "BCA-001", "Absent");
+M.setAttendance(chartFeatures, "orchestra", "2026-12-10", "BCA-001", "Present");
+assert.equal(
+  chartFeatures.attendance["orchestra:2026-12-09"]["BCA-001"],
+  "Absent",
+);
+assert.equal(
+  chartFeatures.attendance["orchestra:2026-12-10"]["BCA-001"],
+  "Present",
+);
+assert.equal(chartFeatures.attendance["band:2026-12-09"], undefined);
+assert.throws(
+  () =>
+    M.setAttendance(
+      chartFeatures,
+      "orchestra",
+      "2026-12-09",
+      "missing",
+      "Present",
+    ),
+  /not in/,
+);
+assert.throws(
+  () =>
+    M.setAttendance(
+      chartFeatures,
+      "orchestra",
+      "2026-12-09",
+      "BCA-001",
+      "Unknown",
+    ),
+  /status/,
+);
+M.setAttendance(chartFeatures, "orchestra", "2026-12-09", "BCA-001", "");
+assert.equal(
+  chartFeatures.attendance["orchestra:2026-12-09"]["BCA-001"],
+  undefined,
+);
+console.log(
+  "Passed: tie labels, seating export rows, and attendance status/date/ensemble isolation.",
+);
+
+const warningData = M.seed();
+assert.equal(
+  M.total(warningData.students.find((s) => s.id === warningData.profile.id)),
+  88,
+);
+assert.equal(M.registrationWarning(warningData, "orchestra", "Flute"), "");
+assert(M.registrationWarning(warningData, "band", "Flute").includes("88/100"));
+assert(
+  M.registrationWarning(warningData, "band", "Flute").includes("minimum of 90"),
+);
+assert(
+  M.registrationWarning(warningData, "band", "Piccolo").includes(
+    "don’t have an audition score",
+  ),
+);
+M.register(warningData, { ensemble: "band", instrument: "Flute" });
+assert(
+  warningData.applications.some(
+    (a) => a.ensemble === "band" && a.instrument === "Flute",
+  ),
+  "below-threshold registration is allowed",
+);
+warningData.students.find((s) => s.id === warningData.profile.id).scores = null;
+assert(
+  M.registrationWarning(warningData, "choir", "Flute").includes(
+    "don’t have an audition score",
+  ),
+);
+M.register(warningData, { ensemble: "choir", instrument: "Flute" });
+assert(
+  warningData.applications.some((a) => a.ensemble === "choir"),
+  "registration with no audition is allowed",
+);
+const oldDefault = M.seed();
+delete oldDefault.sampleScoreRevision;
+oldDefault.students[0].scores = [23, 23, 23, 23];
+M.migrate(oldDefault);
+assert.equal(M.total(oldDefault.students[0]), 88);
+oldDefault.students[0].scores = [20, 21, 22, 23];
+M.migrate(oldDefault);
+assert.equal(
+  M.total(oldDefault.students[0]),
+  86,
+  "later staff edits survive reload",
+);
+const custom = M.seed();
+delete custom.sampleScoreRevision;
+custom.students[0].scores = [20, 20, 20, 20];
+M.migrate(custom);
+assert.equal(
+  M.total(custom.students[0]),
+  80,
+  "existing custom scores are preserved",
+);
+console.log(
+  "Passed: sample score migration, profile-instrument audition warnings, and nonblocking registrations.",
+);

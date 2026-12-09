@@ -1226,6 +1226,24 @@
         padding: 10px 0 15px;
         border-bottom: 1px solid #ddd;
       }
+      .tie-label {
+        display: block;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.35;
+        color: #79550c;
+        background: #fff0c9;
+        border-radius: 3px;
+        padding: 4px;
+        margin-top: 5px;
+        white-space: normal;
+      }
+      .seat {
+        min-height: 72px;
+      }
+      .tabs button.active {
+        font-weight: 700;
+      }
     </style>
   </head>
   <body>
@@ -1275,7 +1293,7 @@
                 : "Winds";
         function seed() {
           const people = [
-            ["Maya Chen", 11, "Flute", 92, "orchestra"],
+            ["Maya Chen", 11, "Flute", 88, "orchestra"],
             ["Ethan Park", 9, "Flute", 96, "orchestra"],
             ["Sofia Rivera", 12, "Flute", 89, "orchestra"],
             ["Noah Williams", 10, "Flute", 87, "orchestra"],
@@ -1318,6 +1336,7 @@
           }));
           return {
             version: 1,
+            sampleScoreRevision: 1,
             students,
             sectionDefinitions: Object.fromEntries(
               ["orchestra", "band", "choir"].map((id) => [
@@ -1518,6 +1537,45 @@
               : c,
           );
         }
+        function migrate(data) {
+          if (!data.sampleScoreRevision) {
+            const student = data.students.find((s) => s.id === "BCA-001");
+            if (
+              student?.scores?.length === 4 &&
+              student.scores.every((score) => score === 23) &&
+              data.rubrics.Winds.length === 4 &&
+              data.rubrics.Winds.every((c) => c.max === 25)
+            )
+              student.scores = [22, 22, 22, 22];
+            data.sampleScoreRevision = 1;
+          }
+          return data;
+        }
+        function registrationWarning(data, ensembleId, instrument) {
+          const ensemble = data.ensembles.find((e) => e.id === ensembleId),
+            student = data.students.find((s) => s.id === data.profile.id);
+          if (!ensemble) return "";
+          if (
+            !student ||
+            student.section !== instrument ||
+            student.scores === null
+          )
+            return (
+              "You don’t have an audition score for " +
+              instrument +
+              " yet. You can still register and audition."
+            );
+          const score = total(student);
+          return score < ensemble.threshold
+            ? "Your audition score is " +
+                score +
+                "/100. " +
+                ensemble.name +
+                " has a suggested minimum of " +
+                ensemble.threshold +
+                ". You can still register; staff will review your application."
+            : "";
+        }
         function availableInstruments(data, ensembleId, exceptId) {
           return data.profile.instruments.filter(
             (instrument) =>
@@ -1602,6 +1660,57 @@
           else data.rosters[app.ensemble][app.student] = "Removed";
           data.charts[app.ensemble] = reconcile(data, app.ensemble);
         }
+
+        function tieIds(data, ensembleId) {
+          const groups = new Map();
+          for (const student of roster(data, ensembleId).filter(
+            (s) => s.status === "Accepted",
+          )) {
+            const score = total(student);
+            if (score === null) continue;
+            const key = student.section + "\u0000" + score;
+            const group = groups.get(key) || [];
+            group.push(student.id);
+            groups.set(key, group);
+          }
+          return [...groups.values()].filter((ids) => ids.length > 1).flat();
+        }
+        function seatingRows(data, ensembleId) {
+          const ensemble = data.ensembles.find((e) => e.id === ensembleId),
+            ties = new Set(tieIds(data, ensembleId));
+          return [
+            [
+              "Ensemble ID",
+              "Ensemble",
+              "Student ID",
+              "Student",
+              "Section",
+              "Seat",
+              "Resolution",
+            ],
+            ...(data.charts[ensembleId] || []).map((seat) => [
+              ensembleId,
+              ensemble.name,
+              seat.id,
+              data.students.find((s) => s.id === seat.id)?.name || seat.id,
+              seat.section,
+              seat.seat,
+              ties.has(seat.id) ? "Staff Resolution Needed" : "",
+            ]),
+          ];
+        }
+        function setAttendance(data, ensembleId, date, studentId, status) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+            throw Error("Choose a rehearsal date.");
+          if (!["", "Present", "Absent", "Late", "Excused"].includes(status))
+            throw Error("Choose an attendance status.");
+          if (!(data.charts[ensembleId] || []).some((c) => c.id === studentId))
+            throw Error("This student is not in this seating chart.");
+          const key = ensembleId + ":" + date;
+          data.attendance[key] ||= {};
+          if (status) data.attendance[key][studentId] = status;
+          else delete data.attendance[key][studentId];
+        }
         function csv(rows) {
           return rows
             .map((row) =>
@@ -1616,6 +1725,9 @@
             .join("\r\n");
         }
         return {
+          tieIds,
+          seatingRows,
+          setAttendance,
           seed,
           group,
           total,
@@ -1623,12 +1735,177 @@
           generate,
           reconcile,
           move,
+          migrate,
+          registrationWarning,
           availableInstruments,
           register,
           withdraw,
           csv,
         };
       })();
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js"></script>
+    <script id="seating-pdf">
+      const EZSeatingPDF = {
+        create(data, ensembleId, PDF) {
+          const ensemble = data.ensembles.find((e) => e.id === ensembleId),
+            chart = data.charts[ensembleId] || [];
+          if (!ensemble || !chart.length)
+            throw Error("Generate a seating chart first.");
+          const ties = new Set(EZModel.tieIds(data, ensembleId)),
+            doc = new PDF({
+              orientation: "landscape",
+              unit: "mm",
+              format: "letter",
+            });
+          const width = 279.4,
+            height = 215.9,
+            margin = 14,
+            stamp = new Date().toLocaleDateString("en-US");
+          doc.setProperties({
+            title: ensemble.name + " Seating Chart",
+            author: "EZ-Ensemble",
+          });
+          function header(subtitle) {
+            doc.setFillColor(0, 0, 0);
+            doc.rect(0, 0, width, 30, "F");
+            doc.setTextColor(254, 205, 47);
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(18);
+            doc.text("EZ-Ensemble", margin, 12);
+            doc.setFontSize(12);
+            doc.text(ensemble.name, margin, 21);
+            doc.setTextColor(50, 50, 50);
+            doc.setFontSize(10);
+            doc.text(subtitle, margin, 38);
+            doc.setFontSize(9);
+            doc.text(stamp, width - margin, 38, { align: "right" });
+          }
+          function page(subtitle) {
+            doc.addPage();
+            header(subtitle);
+          }
+          header("Seating Chart - Current Draft");
+          let column = 0,
+            y = 45,
+            rowHeight = 0;
+          const sections = [...new Set(chart.map((c) => c.section))],
+            panelWidth = 79,
+            gap = 6;
+          for (const section of sections) {
+            const seats = chart.filter((c) => c.section === section);
+            for (let offset = 0; offset < seats.length; offset += 12) {
+              const chunk = seats.slice(offset, offset + 12),
+                panelHeight = 17 + Math.ceil(chunk.length / 3) * 27;
+              if (column === 3) {
+                column = 0;
+                y += rowHeight + 7;
+                rowHeight = 0;
+              }
+              if (y + panelHeight > height - 16) {
+                page("Seating Chart - Current Draft");
+                column = 0;
+                y = 45;
+                rowHeight = 0;
+              }
+              const x = margin + column * (panelWidth + gap);
+              doc.setFillColor(248, 246, 238);
+              doc.setDrawColor(185, 175, 140);
+              doc.rect(x, y, panelWidth, panelHeight, "FD");
+              doc.setFont("helvetica", "bold");
+              doc.setFontSize(10);
+              doc.setTextColor(35, 35, 35);
+              doc.text(
+                doc.splitTextToSize(
+                  section + (offset ? " (continued)" : ""),
+                  panelWidth - 8,
+                ),
+                x + 4,
+                y + 7,
+              );
+              chunk.forEach((seat, i) => {
+                const student = data.students.find((s) => s.id === seat.id),
+                  sx = x + 4 + (i % 3) * 24,
+                  sy = y + 12 + Math.floor(i / 3) * 27;
+                doc.setFillColor(255, 255, 255);
+                doc.setDrawColor(190, 185, 165);
+                doc.rect(sx, sy, 22, 24, "FD");
+                doc.setFont("helvetica", "bold");
+                doc.setFontSize(8);
+                doc.setTextColor(35, 35, 35);
+                doc.text("Seat " + seat.seat, sx + 2, sy + 4);
+                doc.setFont("helvetica", "normal");
+                doc.setFontSize(7.5);
+                const nameLines = doc.splitTextToSize(
+                  student?.name || seat.id,
+                  18,
+                );
+                doc.text(nameLines.slice(0, 3), sx + 2, sy + 8);
+                if (ties.has(seat.id)) {
+                  doc.setTextColor(120, 70, 0);
+                  doc.setFontSize(6.5);
+                  doc.text(["Staff Resolution", "Needed"], sx + 2, sy + 19);
+                }
+              });
+              column++;
+              rowHeight = Math.max(rowHeight, panelHeight);
+            }
+          }
+          page("Seating List - Current Draft");
+          let rowY = 48;
+          const positions = [14, 63, 78, 149];
+          function listHeader() {
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(9);
+            ["Section", "Seat", "Student", "Resolution"].forEach((label, i) =>
+              doc.text(label, positions[i], rowY),
+            );
+            doc.setDrawColor(190);
+            doc.line(margin, rowY + 3, width - margin, rowY + 3);
+            rowY += 10;
+          }
+          listHeader();
+          for (const seat of chart) {
+            const student = data.students.find((s) => s.id === seat.id);
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(9);
+            const cells = [
+                doc.splitTextToSize(seat.section, 43),
+                [String(seat.seat)],
+                doc.splitTextToSize(student?.name || seat.id, 64),
+                doc.splitTextToSize(
+                  ties.has(seat.id) ? "Staff Resolution Needed" : "",
+                  110,
+                ),
+              ],
+              rowHeight =
+                Math.max(...cells.map((lines) => lines.length), 1) * 4 + 5;
+            if (rowY + rowHeight > height - 16) {
+              page("Seating List - Continued");
+              rowY = 48;
+              listHeader();
+            }
+            cells.forEach((lines, i) => doc.text(lines, positions[i], rowY));
+            rowY += rowHeight;
+            doc.setDrawColor(230);
+            doc.line(margin, rowY - 4, width - margin, rowY - 4);
+          }
+          for (let i = 1; i <= doc.getNumberOfPages(); i++) {
+            doc.setPage(i);
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(8);
+            doc.setTextColor(90);
+            doc.text("Current draft | " + ensemble.name, margin, height - 8);
+            doc.text(
+              "Page " + i + " of " + doc.getNumberOfPages(),
+              width - margin,
+              height - 8,
+              { align: "right" },
+            );
+          }
+          return doc;
+        },
+      };
     </script>
     <script id="app">
       const titleCase = (text) =>
@@ -1865,7 +2142,7 @@
             d.parts &&
             d.sectionDefinitions
           )
-            return d;
+            return EZModel.migrate(d);
         } catch {}
         return EZModel.seed();
       }
@@ -1936,6 +2213,7 @@
             next = JSON.parse(localStorage.getItem(storageKey.current));
           } catch {}
           if (!next?.version || !next.rosters) next = EZModel.seed();
+          next = EZModel.migrate(next);
           next.profile.name = account.name;
           next.profile.email = account.email;
           const student = next.students.find((s) => s.id === next.profile.id);
@@ -2358,9 +2636,19 @@
                     h("div", { className: "muted" }, EZModel.group(s.section)),
                   ),
                   h(
-                    Badge,
-                    { tone: s.scores === null ? "amber" : "blue" },
-                    scoreName(s),
+                    "div",
+                    null,
+                    h(
+                      Badge,
+                      { tone: s.scores === null ? "amber" : "blue" },
+                      scoreName(s),
+                    ),
+                    EZModel.tieIds(data, s.ensemble).includes(s.id) &&
+                      h(
+                        "div",
+                        { style: { marginTop: 6 } },
+                        h(Badge, { tone: "amber" }, "Staff Resolution Needed"),
+                      ),
                   ),
                   h(
                     Badge,
@@ -2547,7 +2835,11 @@
                         h(
                           "div",
                           null,
-                          h(Badge, { tone: "amber" }, "Tie · staff review"),
+                          h(
+                            Badge,
+                            { tone: "amber" },
+                            "Staff Resolution Needed",
+                          ),
                         ),
                     ),
                     h(
@@ -2598,6 +2890,101 @@
           }
         }
         function seating() {
+          const ties = new Set(EZModel.tieIds(data, ensemble));
+          const date =
+            data.attendanceDate || new Date().toLocaleDateString("en-CA");
+          const attendance = data.attendance[ensemble + ":" + date] || {};
+          function textList() {
+            return h(Table, {
+              headers: ["Section", "Seat", "Student", "Resolution"],
+              rows: chart.map((c) => [
+                c.section,
+                c.seat,
+                data.students.find((s) => s.id === c.id)?.name || c.id,
+                ties.has(c.id)
+                  ? h(Badge, { tone: "amber" }, "Staff Resolution Needed")
+                  : "",
+              ]),
+            });
+          }
+          function attendanceList() {
+            return h(
+              React.Fragment,
+              null,
+              h(
+                "div",
+                { className: "toolbar" },
+                h(Field, {
+                  label: "Rehearsal Date",
+                  type: "date",
+                  value: date,
+                  onChange: (e) =>
+                    update((d) => (d.attendanceDate = e.target.value)),
+                }),
+                h(
+                  Button,
+                  {
+                    onClick: () => {
+                      try {
+                        const next = structuredClone(data);
+                        chart.forEach((c) =>
+                          EZModel.setAttendance(
+                            next,
+                            ensemble,
+                            date,
+                            c.id,
+                            "Present",
+                          ),
+                        );
+                        setData(next);
+                        notify("All students marked present.");
+                      } catch (e) {
+                        notify(e.message);
+                      }
+                    },
+                  },
+                  "Mark All Present",
+                ),
+              ),
+              h(Table, {
+                headers: ["Section", "Seat", "Student", "Attendance"],
+                rows: chart.map((c) => [
+                  c.section,
+                  c.seat,
+                  data.students.find((s) => s.id === c.id)?.name || c.id,
+                  h(Select, {
+                    "aria-label":
+                      "Attendance for " +
+                      (data.students.find((s) => s.id === c.id)?.name || c.id),
+                    value: attendance[c.id] || "",
+                    options: [
+                      { value: "", label: "Not Recorded" },
+                      "Present",
+                      "Absent",
+                      "Late",
+                      "Excused",
+                    ],
+                    onChange: (status) => {
+                      try {
+                        const next = structuredClone(data);
+                        EZModel.setAttendance(
+                          next,
+                          ensemble,
+                          date,
+                          c.id,
+                          status,
+                        );
+                        setData(next);
+                        notify("Attendance saved.");
+                      } catch (e) {
+                        notify(e.message);
+                      }
+                    },
+                  }),
+                ]),
+              }),
+            );
+          }
           const sections = [
             ...new Set([
               ...(data.sectionDefinitions[ensemble] || []),
@@ -2647,13 +3034,67 @@
                   : "Not Yet Published",
               ),
               h(
-                Button,
-                {
-                  className: "small",
-                  style: { marginLeft: "auto" },
-                  onClick: () => window.print(),
-                },
-                "Print Chart",
+                "div",
+                { className: "actions", style: { marginLeft: "auto" } },
+                h(
+                  Button,
+                  {
+                    className: "small",
+                    disabled: !chart.length,
+                    onClick: () => {
+                      try {
+                        if (!window.jspdf?.jsPDF)
+                          throw Error(
+                            "The PDF library did not load. Refresh the page and try again.",
+                          );
+                        const pdf = EZSeatingPDF.create(
+                          data,
+                          ensemble,
+                          window.jspdf.jsPDF,
+                        );
+                        pdf.save("EZ-Ensemble-" + ensemble + "-Seating.pdf");
+                        notify("PDF downloaded. Open it to print.");
+                      } catch (e) {
+                        notify(e.message);
+                      }
+                    },
+                  },
+                  "Print PDF",
+                ),
+                h(
+                  Button,
+                  {
+                    className: "small",
+                    disabled: !chart.length,
+                    onClick: () => {
+                      download(
+                        "EZ-Ensemble-" + ensemble + "-Seating.csv",
+                        EZModel.csv(EZModel.seatingRows(data, ensemble)),
+                      );
+                      notify("Seating CSV exported.");
+                    },
+                  },
+                  "Export CSV",
+                ),
+              ),
+            ),
+            h(
+              "div",
+              { className: "tabs", "aria-label": "Seating Views" },
+              ["Chart", "Text List", "Attendance"].map((name) =>
+                h(
+                  Button,
+                  {
+                    key: name,
+                    className: tab === name ? "active" : "",
+                    "aria-pressed": tab === name,
+                    onClick: () => {
+                      setTab(name);
+                      setSelected([]);
+                    },
+                  },
+                  name,
+                ),
               ),
             ),
             !chart.length
@@ -2680,264 +3121,297 @@
                   h(
                     Card,
                     null,
-                    h(
-                      "div",
-                      { className: "chart" },
-                      h(
-                        "div",
-                        { className: "sections" },
-                        sections.map((section) =>
-                          h(
-                            "section",
-                            { className: "section", key: section },
+                    tab === "Text List"
+                      ? textList()
+                      : tab === "Attendance"
+                        ? attendanceList()
+                        : h(
+                            "div",
+                            { className: "chart" },
                             h(
-                              "h3",
-                              null,
-                              (current.kind === "Choir" ? "♫ " : "♪ ") +
-                                section,
+                              "div",
+                              { className: "sections" },
+                              sections.map((section) =>
+                                h(
+                                  "section",
+                                  { className: "section", key: section },
+                                  h(
+                                    "h3",
+                                    null,
+                                    (current.kind === "Choir" ? "♫ " : "♪ ") +
+                                      section,
+                                  ),
+                                  !chart.some((c) => c.section === section) &&
+                                    h(
+                                      "p",
+                                      { className: "muted" },
+                                      "No students assigned",
+                                    ),
+                                  h(
+                                    "div",
+                                    { className: "seat-grid" },
+                                    chart
+                                      .filter((c) => c.section === section)
+                                      .map((c) => {
+                                        const student = data.students.find(
+                                          (s) => s.id === c.id,
+                                        );
+                                        return h(
+                                          "button",
+                                          {
+                                            key: c.id,
+                                            "data-seat-id": c.id,
+                                            draggable: true,
+                                            className:
+                                              "seat " +
+                                              (selected.includes(c.id)
+                                                ? "selected "
+                                                : "") +
+                                              (dragging === c.id
+                                                ? "dragging "
+                                                : "") +
+                                              (dropTarget === c.id
+                                                ? "drop-target"
+                                                : ""),
+                                            "aria-label":
+                                              student.name +
+                                              ", " +
+                                              section +
+                                              ", seat " +
+                                              c.seat,
+                                            "aria-description":
+                                              "Drag to another position in this section. With a keyboard, hold Alt and press an arrow key.",
+                                            "aria-pressed": selected.includes(
+                                              c.id,
+                                            ),
+                                            onClick: () => setSelected([c.id]),
+                                            onDragStart: (e) => {
+                                              draggedSeat.current = c.id;
+                                              e.dataTransfer.effectAllowed =
+                                                "move";
+                                              e.dataTransfer.setData(
+                                                "text/plain",
+                                                c.id,
+                                              );
+                                              setDragging(c.id);
+                                            },
+                                            onDragOver: (e) => {
+                                              if (draggedSeat.current) {
+                                                e.preventDefault();
+                                                e.dataTransfer.dropEffect =
+                                                  "move";
+                                                setDropTarget(c.id);
+                                              }
+                                            },
+                                            onDragLeave: () =>
+                                              setDropTarget(null),
+                                            onDrop: (e) => {
+                                              e.preventDefault();
+                                              moveSeat(
+                                                draggedSeat.current ||
+                                                  e.dataTransfer.getData(
+                                                    "text/plain",
+                                                  ),
+                                                c.id,
+                                              );
+                                            },
+                                            onDragEnd: () => {
+                                              draggedSeat.current = null;
+                                              setDragging(null);
+                                              setDropTarget(null);
+                                            },
+                                            onPointerDown: (e) => {
+                                              if (e.pointerType !== "touch")
+                                                return;
+                                              draggedSeat.current = c.id;
+                                              e.currentTarget.setPointerCapture(
+                                                e.pointerId,
+                                              );
+                                              setDragging(c.id);
+                                            },
+                                            onPointerMove: (e) => {
+                                              if (
+                                                e.pointerType === "touch" &&
+                                                draggedSeat.current
+                                              ) {
+                                                const target = document
+                                                  .elementFromPoint(
+                                                    e.clientX,
+                                                    e.clientY,
+                                                  )
+                                                  ?.closest("[data-seat-id]");
+                                                setDropTarget(
+                                                  target?.dataset.seatId ||
+                                                    null,
+                                                );
+                                              }
+                                            },
+                                            onPointerUp: (e) => {
+                                              if (e.pointerType !== "touch")
+                                                return;
+                                              const target = document
+                                                .elementFromPoint(
+                                                  e.clientX,
+                                                  e.clientY,
+                                                )
+                                                ?.closest("[data-seat-id]");
+                                              moveSeat(
+                                                draggedSeat.current,
+                                                target?.dataset.seatId,
+                                              );
+                                              draggedSeat.current = null;
+                                              setDragging(null);
+                                              setDropTarget(null);
+                                            },
+                                            onPointerCancel: () => {
+                                              draggedSeat.current = null;
+                                              setDragging(null);
+                                              setDropTarget(null);
+                                            },
+                                            onKeyDown: (e) => {
+                                              if (
+                                                e.altKey &&
+                                                [
+                                                  "ArrowLeft",
+                                                  "ArrowUp",
+                                                  "ArrowRight",
+                                                  "ArrowDown",
+                                                ].includes(e.key)
+                                              ) {
+                                                e.preventDefault();
+                                                const peers = chart.filter(
+                                                    (x) =>
+                                                      x.section === section,
+                                                  ),
+                                                  index = peers.findIndex(
+                                                    (x) => x.id === c.id,
+                                                  ),
+                                                  target =
+                                                    peers[
+                                                      index +
+                                                        ([
+                                                          "ArrowLeft",
+                                                          "ArrowUp",
+                                                        ].includes(e.key)
+                                                          ? -1
+                                                          : 1)
+                                                    ];
+                                                if (target)
+                                                  moveSeat(c.id, target.id);
+                                              }
+                                            },
+                                          },
+                                          h(
+                                            "strong",
+                                            null,
+                                            c.seat +
+                                              " · " +
+                                              student.name.split(" ")[0],
+                                          ),
+                                          student.name
+                                            .split(" ")
+                                            .slice(1)
+                                            .join(" "),
+                                          ties.has(c.id) &&
+                                            h(
+                                              "span",
+                                              { className: "tie-label" },
+                                              "Staff Resolution Needed",
+                                            ),
+                                        );
+                                      }),
+                                  ),
+                                ),
+                              ),
                             ),
-                            !chart.some((c) => c.section === section) &&
+                            h("div", { className: "conductor" }, "CONDUCTOR"),
+                          ),
+                  ),
+                  tab === "Chart" &&
+                    h(
+                      "aside",
+                      null,
+                      h(
+                        Card,
+                        { title: "Students & Sections" },
+                        selectedStudent
+                          ? h(
+                              React.Fragment,
+                              null,
+                              h("h3", null, selectedStudent.name),
+                              ties.has(selectedStudent.id) &&
+                                h(
+                                  Badge,
+                                  { tone: "amber" },
+                                  "Staff Resolution Needed",
+                                ),
                               h(
                                 "p",
                                 { className: "muted" },
-                                "No students assigned",
+                                (chart.find((c) => c.id === selectedStudent.id)
+                                  ?.section || selectedStudent.section) +
+                                  " · Grade " +
+                                  selectedStudent.grade,
                               ),
-                            h(
-                              "div",
-                              { className: "seat-grid" },
-                              chart
-                                .filter((c) => c.section === section)
-                                .map((c) => {
-                                  const student = data.students.find(
-                                    (s) => s.id === c.id,
-                                  );
-                                  return h(
-                                    "button",
-                                    {
-                                      key: c.id,
-                                      "data-seat-id": c.id,
-                                      draggable: true,
-                                      className:
-                                        "seat " +
-                                        (selected.includes(c.id)
-                                          ? "selected "
-                                          : "") +
-                                        (dragging === c.id ? "dragging " : "") +
-                                        (dropTarget === c.id
-                                          ? "drop-target"
-                                          : ""),
-                                      "aria-label":
-                                        student.name +
-                                        ", " +
-                                        section +
-                                        ", seat " +
-                                        c.seat,
-                                      "aria-description":
-                                        "Drag to another position in this section. With a keyboard, hold Alt and press an arrow key.",
-                                      "aria-pressed": selected.includes(c.id),
-                                      onClick: () => setSelected([c.id]),
-                                      onDragStart: (e) => {
-                                        draggedSeat.current = c.id;
-                                        e.dataTransfer.effectAllowed = "move";
-                                        e.dataTransfer.setData(
-                                          "text/plain",
-                                          c.id,
-                                        );
-                                        setDragging(c.id);
-                                      },
-                                      onDragOver: (e) => {
-                                        if (draggedSeat.current) {
-                                          e.preventDefault();
-                                          e.dataTransfer.dropEffect = "move";
-                                          setDropTarget(c.id);
-                                        }
-                                      },
-                                      onDragLeave: () => setDropTarget(null),
-                                      onDrop: (e) => {
-                                        e.preventDefault();
-                                        moveSeat(
-                                          draggedSeat.current ||
-                                            e.dataTransfer.getData(
-                                              "text/plain",
-                                            ),
-                                          c.id,
-                                        );
-                                      },
-                                      onDragEnd: () => {
-                                        draggedSeat.current = null;
-                                        setDragging(null);
-                                        setDropTarget(null);
-                                      },
-                                      onPointerDown: (e) => {
-                                        if (e.pointerType !== "touch") return;
-                                        draggedSeat.current = c.id;
-                                        e.currentTarget.setPointerCapture(
-                                          e.pointerId,
-                                        );
-                                        setDragging(c.id);
-                                      },
-                                      onPointerMove: (e) => {
-                                        if (
-                                          e.pointerType === "touch" &&
-                                          draggedSeat.current
-                                        ) {
-                                          const target = document
-                                            .elementFromPoint(
-                                              e.clientX,
-                                              e.clientY,
-                                            )
-                                            ?.closest("[data-seat-id]");
-                                          setDropTarget(
-                                            target?.dataset.seatId || null,
-                                          );
-                                        }
-                                      },
-                                      onPointerUp: (e) => {
-                                        if (e.pointerType !== "touch") return;
-                                        const target = document
-                                          .elementFromPoint(
-                                            e.clientX,
-                                            e.clientY,
-                                          )
-                                          ?.closest("[data-seat-id]");
-                                        moveSeat(
-                                          draggedSeat.current,
-                                          target?.dataset.seatId,
-                                        );
-                                        draggedSeat.current = null;
-                                        setDragging(null);
-                                        setDropTarget(null);
-                                      },
-                                      onPointerCancel: () => {
-                                        draggedSeat.current = null;
-                                        setDragging(null);
-                                        setDropTarget(null);
-                                      },
-                                      onKeyDown: (e) => {
-                                        if (
-                                          e.altKey &&
-                                          [
-                                            "ArrowLeft",
-                                            "ArrowUp",
-                                            "ArrowRight",
-                                            "ArrowDown",
-                                          ].includes(e.key)
-                                        ) {
-                                          e.preventDefault();
-                                          const peers = chart.filter(
-                                              (x) => x.section === section,
-                                            ),
-                                            index = peers.findIndex(
-                                              (x) => x.id === c.id,
-                                            ),
-                                            target =
-                                              peers[
-                                                index +
-                                                  ([
-                                                    "ArrowLeft",
-                                                    "ArrowUp",
-                                                  ].includes(e.key)
-                                                    ? -1
-                                                    : 1)
-                                              ];
-                                          if (target) moveSeat(c.id, target.id);
-                                        }
-                                      },
-                                    },
-                                    h(
-                                      "strong",
-                                      null,
-                                      c.seat +
-                                        " · " +
-                                        student.name.split(" ")[0],
-                                    ),
-                                    student.name.split(" ").slice(1).join(" "),
-                                  );
+                              h(
+                                Field,
+                                { label: "Private Staff Comment" },
+                                h("textarea", {
+                                  key: selectedStudent.id,
+                                  id: "staff-comment",
+                                  defaultValue:
+                                    data.comments[selectedStudent.id] || "",
                                 }),
-                            ),
-                          ),
-                        ),
-                      ),
-                      h("div", { className: "conductor" }, "CONDUCTOR"),
-                    ),
-                  ),
-                  h(
-                    "aside",
-                    null,
-                    h(
-                      Card,
-                      { title: "Students & Sections" },
-                      selectedStudent
-                        ? h(
-                            React.Fragment,
-                            null,
-                            h("h3", null, selectedStudent.name),
-                            h(
+                              ),
+                              h(
+                                Button,
+                                {
+                                  className: "small",
+                                  onClick: () =>
+                                    update(
+                                      (d) =>
+                                        (d.comments[selectedStudent.id] =
+                                          document.getElementById(
+                                            "staff-comment",
+                                          ).value),
+                                      "Private comment saved.",
+                                    ),
+                                },
+                                "Save Comment",
+                              ),
+                            )
+                          : h(
                               "p",
                               { className: "muted" },
-                              (chart.find((c) => c.id === selectedStudent.id)
-                                ?.section || selectedStudent.section) +
-                                " · Grade " +
-                                selectedStudent.grade,
+                              "Select a student to add a private note.",
                             ),
-                            h(
-                              Field,
-                              { label: "Private Staff Comment" },
-                              h("textarea", {
-                                key: selectedStudent.id,
-                                id: "staff-comment",
-                                defaultValue:
-                                  data.comments[selectedStudent.id] || "",
-                              }),
-                            ),
-                            h(
-                              Button,
-                              {
-                                className: "small",
-                                onClick: () =>
-                                  update(
-                                    (d) =>
-                                      (d.comments[selectedStudent.id] =
-                                        document.getElementById(
-                                          "staff-comment",
-                                        ).value),
-                                    "Private comment saved.",
-                                  ),
-                              },
-                              "Save Comment",
-                            ),
-                          )
-                        : h(
-                            "p",
-                            { className: "muted" },
-                            "Select a student to add a private note.",
+                        h(
+                          "div",
+                          { className: "grid", style: { marginTop: 20 } },
+                          h(
+                            Button,
+                            {
+                              className: "small",
+                              onClick: () =>
+                                setSelected([
+                                  chart[
+                                    Math.floor(Math.random() * chart.length)
+                                  ].id,
+                                ]),
+                            },
+                            "Select Random Student",
                           ),
-                      h(
-                        "div",
-                        { className: "grid", style: { marginTop: 20 } },
-                        h(
-                          Button,
-                          {
-                            className: "small",
-                            onClick: () =>
-                              setSelected([
-                                chart[Math.floor(Math.random() * chart.length)]
-                                  .id,
-                              ]),
-                          },
-                          "Select Random Student",
-                        ),
-                        h(
-                          Button,
-                          {
-                            className: "small",
-                            onClick: () => setModal({ type: "sections" }),
-                          },
-                          "Manage Sections",
+                          h(
+                            Button,
+                            {
+                              className: "small",
+                              onClick: () => setModal({ type: "sections" }),
+                            },
+                            "Manage Sections",
+                          ),
                         ),
                       ),
                     ),
-                  ),
                 ),
           );
         }
@@ -2980,6 +3454,16 @@
                       " · " +
                       e.room,
                   ),
+                  EZModel.registrationWarning(data, e.id, myStudent.section) &&
+                    h(
+                      "div",
+                      { className: "notice warning", role: "status" },
+                      EZModel.registrationWarning(
+                        data,
+                        e.id,
+                        myStudent.section,
+                      ),
+                    ),
                   apps.map((app) =>
                     h(
                       "div",
@@ -3986,6 +4470,16 @@
                   target.name,
                 onClose: close,
               },
+              EZModel.registrationWarning(data, m.ensemble, m.instrument) &&
+                h(
+                  "div",
+                  {
+                    className: "notice warning",
+                    role: "status",
+                    "aria-live": "polite",
+                  },
+                  EZModel.registrationWarning(data, m.ensemble, m.instrument),
+                ),
               h(Select, {
                 label: "Audition Instrument / Voice Part",
                 value: m.instrument,
