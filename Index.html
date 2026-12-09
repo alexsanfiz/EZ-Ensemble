@@ -1,76 +1,4419 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><base target="_top"><title>EZ-Ensemble</title>
-<style>
-.account { text-align: right; }
-main { min-height: 80vh; display: grid; place-items: center; text-align: center; }
-table { margin: 1em auto; }
-input { width: min(5em, 15vw); }
-button + button { margin-left: .4em; }
-</style></head><body><div id="root" data-session="<?= sessionKey ?>" data-error="<?= signInError ?>"></div>
-<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
-<script>
-const h=React.createElement, labels=['Instrument','Tone','Pitch','Rhythm'];
-function call(name,...args){
-  return new Promise((resolve,reject)=>google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args));
-}
-let sessionKey = document.getElementById('root').dataset.session;
-function App(){
-  const [user,setUser]=React.useState(null), [scores,setScores]=React.useState(['','','']);
-  const [rows,setRows]=React.useState([]), [status,setStatus]=React.useState(document.getElementById('root').dataset.error), [busy,setBusy]=React.useState(false);
-  const [role,setRole]=React.useState('');
-  const [total,setTotal]=React.useState(undefined);
-  const [url,setUrl]=React.useState('');
-  React.useEffect(()=>{if(sessionKey) call('currentScorer',sessionKey).then(setUser).catch(e=>setStatus(e.message));},[]);
-  React.useEffect(()=>{
-    if (user?.role !== 'student') return;
-    let active = true;
-    call('retrieveTotal',sessionKey).then(value => { if (active) setTotal(value); })
-      .catch(error => { if (active) setStatus(error.message); });
-    return () => { active = false; };
-  },[user]);
-  async function signOut(){
-    await call('logout',sessionKey);
-    sessionKey='';
-    setUser(null); setRole(''); setUrl(''); setTotal(undefined);
-    setScores(['','','']); setRows([]); setStatus('Logged out.');
-  }
-  async function act(task){
-    setBusy(true);setStatus('');
-    try{await task();}catch(e){setStatus(e.message);}finally{setBusy(false);}
-  }
-  const disabled=!user||busy;
-  function update(){
-    if(scores.some(x=>x.trim()===''||!Number.isFinite(Number(x)))){setStatus('Enter a number for each score.');return;}
-    act(async()=>{await call('updateScores',sessionKey,scores.map(Number));setRows([]);setStatus('Saved to the Audition Scores tab.');});
-  }
-  return h(React.Fragment,null,
-    user && h('p',{className:'account'},user.name,' (',user.email,') ',h('button',{disabled:busy,onClick:()=>act(signOut)},'Log out')),
-    h('main',null,h('section',null,h('h1',null,'Audition scoring'),
-      !user&&!url&&h('label',null,'Sign in as ', h('select',{value:role,disabled:busy,onChange:e=>setRole(e.target.value)},
-        h('option',{value:''},'Choose a role'),h('option',{value:'student'},'Student'),h('option',{value:'teacher'},'Teacher'))),
-      !user&&(url?h('a',{href:url,target:'_top'},'Continue to Microsoft'):h('button',{disabled:busy||!role,onClick:()=>act(async()=>setUrl(await call('startSignIn',role)))},'Sign in with Microsoft')),
-      user?.role==='student'&&h('p',null,total===undefined?'Loading Flute total…':total===null?'No complete Flute score yet.':'Flute total: '+total),
-      user?.role==='student'&&h('button',{disabled:busy,onClick:()=>act(async()=>setTotal(await call('retrieveTotal',sessionKey)))},'Refresh total'),
-      user?.role==='teacher'&&h('table',null,h('thead',null,h('tr',null,labels.map(x=>h('th',{key:x,scope:'col'},x)))),
-      h('tbody',null,h('tr',null,h('th',{scope:'row'},'Flute'),scores.map((x,i)=>h('td',{key:i},h('input',{type:'number',step:'any','aria-label':labels[i+1],value:x,disabled,onChange:e=>setScores(scores.map((v,j)=>i===j?e.target.value:v))})))))),
-      user?.role==='teacher'&&h('button',{disabled,onClick:update},'Update Spreadsheet'),
-      user?.role==='teacher'&&h('button',{disabled,onClick:()=>act(async()=>{const data=await call('retrieveScores',sessionKey);setRows(data);setStatus(data.length?'Current spreadsheet data':'No scores saved yet.');})},'Retrieve Spreadsheet Information'),
-      h('p',{role:'status'},status),rows.length>0&&h('table',{'aria-label':'Current spreadsheet data'},h('tbody',null,rows.map((row,i)=>h('tr',{key:i},row.map((v,j)=>h(i?'td':'th',{key:j},v)))))))));
-}
-const root = ReactDOM.createRoot(document.getElementById('root'));
-if (window.google?.script?.run) {
-  root.render(h(App));
-  window.addEventListener('pageshow', event => {
-    if (event.persisted) {
-      sessionKey = '';
-      root.render(h(App, {key: Date.now()}));
-    }
-  });
-} else {
-  root.render(h('main', null, h('section', null,
-    h('h1', null, 'Audition scoring'),
-    h('a', {href: 'https://script.google.com/macros/s/AKfycbxQqzQhhDTYwFN8HAExT7jS7oQfUZTrB_O7DIUeIcsmz8ZZQMUVeI3DB87MWFUqfzl6Ig/exec'}, 'Open EZ-Ensemble')
-  )));
-}
-</script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base target="_top" />
+    <title>EZ-Ensemble · BCA Music</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Merriweather:wght@400;700&family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ink: #172a43;
+        --muted: #586a80;
+        --line: #dce3ed;
+        --blue: #245cce;
+        --navy: #142b4c;
+        --bg: #f4f7fb;
+        --green: #22634f;
+        --radius: 14px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px "DM Sans",
+          sans-serif;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+      }
+      button,
+      a,
+      input,
+      select,
+      textarea {
+        outline-offset: 4px;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+      a {
+        color: var(--blue);
+      }
+      button {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: white;
+        color: var(--ink);
+        padding: 10px 15px;
+        font-weight: 600;
+        min-height: 42px;
+      }
+      button:hover:not(:disabled) {
+        background: #edf3ff;
+        border-color: #9cb7e7;
+      }
+      .primary {
+        background: var(--blue);
+        border-color: var(--blue);
+        color: white;
+      }
+      .primary:hover:not(:disabled) {
+        background: #1949ad;
+        color: white;
+      }
+      .danger {
+        color: #a52e36;
+      }
+      .quiet {
+        background: transparent;
+      }
+      .small {
+        padding: 6px 10px;
+        font-size: 14px;
+        min-height: 36px;
+      }
+      input,
+      select,
+      textarea {
+        border: 1px solid #bdc9d9;
+        background: white;
+        border-radius: 8px;
+        color: var(--ink);
+        padding: 10px 12px;
+        min-height: 44px;
+        width: 100%;
+      }
+      textarea {
+        min-height: 90px;
+        resize: vertical;
+      }
+      label {
+        display: grid;
+        gap: 7px;
+        font-size: 14px;
+        font-weight: 600;
+        margin-bottom: 16px;
+      }
+      h1,
+      h2,
+      h3,
+      .brand {
+        font-family: Manrope, sans-serif;
+      }
+      h1 {
+        font-size: 30px;
+        letter-spacing: -1px;
+        line-height: 1.25;
+        margin: 0 0 10px;
+      }
+      h2 {
+        font-size: 20px;
+        margin: 0 0 16px;
+        letter-spacing: -0.4px;
+      }
+      h3 {
+        font-size: 16px;
+        margin: 0 0 8px;
+      }
+      p {
+        line-height: 1.6;
+        margin: 0 0 16px;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .eyebrow {
+        text-transform: uppercase;
+        letter-spacing: 1.8px;
+        font-size: 12px;
+        font-weight: 800;
+        color: #5f7594;
+        margin-bottom: 12px;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 244px minmax(0, 1fr);
+        min-height: 100vh;
+      }
+      .sidebar {
+        background: var(--navy);
+        color: white;
+        position: fixed;
+        inset: 0 auto 0 0;
+        width: 244px;
+        padding: 30px 20px;
+        display: flex;
+        flex-direction: column;
+        z-index: 10;
+      }
+      .brand {
+        font-size: 23px;
+        letter-spacing: -0.8px;
+        font-weight: 800;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .mark {
+        display: inline-grid;
+        place-items: center;
+        background: #3164d7;
+        color: white;
+        border-radius: 10px;
+        width: 38px;
+        height: 38px;
+        font:
+          26px Georgia,
+          serif;
+      }
+      .sidebar .subbrand {
+        font-size: 12px;
+        letter-spacing: 1.3px;
+        color: #adbed6;
+        margin: 10px 0 35px;
+      }
+      .nav {
+        display: grid;
+        gap: 6px;
+      }
+      .nav button {
+        background: transparent;
+        color: #c4d2e5;
+        border: 0;
+        text-align: left;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        font-weight: 500;
+        padding: 12px;
+      }
+      .nav button.active {
+        background: #2d4669;
+        color: white;
+      }
+      .nav svg {
+        width: 20px;
+        height: 20px;
+      }
+      .sidebar-bottom {
+        margin-top: auto;
+        padding-top: 28px;
+      }
+      .sidebar-bottom p {
+        font-size: 13px;
+        color: #b6c5d9;
+        margin: 12px 4px;
+      }
+      .sidebar-bottom button {
+        width: 100%;
+        color: #d9e4f5;
+        border-color: #486080;
+      }
+      .workspace {
+        grid-column: 2;
+        min-width: 0;
+      }
+      .topbar {
+        height: 82px;
+        background: white;
+        border-bottom: 1px solid var(--line);
+        padding: 0 38px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+      }
+      .topbar .term {
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .topbar select {
+        width: auto;
+        max-width: 250px;
+        border: 0;
+        font-weight: 700;
+        background: #f3f6fa;
+      }
+      .account {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 14px;
+      }
+      .avatar {
+        width: 38px;
+        height: 38px;
+        background: #e7edfa;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        color: #305593;
+        font-weight: 700;
+      }
+      .content {
+        max-width: 1500px;
+        margin: auto;
+        padding: 34px 38px 60px;
+      }
+      .page-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 20px;
+        align-items: start;
+        margin-bottom: 28px;
+      }
+      .page-head p {
+        color: var(--muted);
+        margin: 0;
+        max-width: 720px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+      .card {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 24px;
+      }
+      .grid {
+        display: grid;
+        gap: 20px;
+      }
+      .cols2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .cols3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 16px;
+        margin-bottom: 24px;
+      }
+      .stat {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 20px;
+      }
+      .stat strong {
+        display: block;
+        font:
+          800 30px Manrope,
+          sans-serif;
+        letter-spacing: -1px;
+        margin: 8px 0;
+      }
+      .stat span {
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .stat small {
+        font-size: 13px;
+        color: var(--green);
+      }
+      .badge {
+        display: inline-flex;
+        padding: 5px 9px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+        background: #edf2fa;
+        color: #435d7e;
+      }
+      .badge.green {
+        background: #e6f4ee;
+        color: #23614d;
+      }
+      .badge.amber {
+        background: #fff2d7;
+        color: #7e560c;
+      }
+      .badge.blue {
+        background: #e9f0ff;
+        color: #2857ac;
+      }
+      .sample {
+        background: #eaf0fa;
+        color: #425f84;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 7px 11px;
+        border-radius: 6px;
+      }
+      .notice {
+        padding: 14px 17px;
+        border: 1px solid #cddcf5;
+        border-radius: 9px;
+        background: #f0f5ff;
+        color: #35517a;
+        font-size: 14px;
+        line-height: 1.55;
+        margin-bottom: 20px;
+      }
+      .warning {
+        background: #fff8e9;
+        border-color: #efdaac;
+        color: #795c24;
+      }
+      .table-wrap {
+        overflow: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+      }
+      th {
+        text-align: left;
+        color: #68778b;
+        text-transform: uppercase;
+        font-size: 11px;
+        letter-spacing: 1px;
+        font-weight: 700;
+        border-bottom: 1px solid var(--line);
+        padding: 14px 12px;
+        background: #fafbfd;
+      }
+      td {
+        padding: 15px 12px;
+        border-bottom: 1px solid #edf0f5;
+        vertical-align: middle;
+      }
+      tr:last-child td {
+        border: 0;
+      }
+      td strong {
+        font-size: 14px;
+      }
+      td .muted {
+        font-size: 12px;
+        margin-top: 3px;
+      }
+      .toolbar {
+        display: flex;
+        gap: 12px;
+        margin-bottom: 20px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .toolbar input {
+        max-width: 330px;
+      }
+      .toolbar select {
+        max-width: 210px;
+      }
+      .progress {
+        background: #e9eef5;
+        height: 7px;
+        border-radius: 8px;
+        overflow: hidden;
+        margin: 14px 0;
+      }
+      .progress i {
+        display: block;
+        height: 100%;
+        background: #4679d8;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        padding: 14px 0;
+        border-bottom: 1px solid #edf0f5;
+      }
+      .row:last-child {
+        border-bottom: 0;
+      }
+      .row p {
+        margin: 3px 0 0;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .round-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        background: #eef3fb;
+        display: grid;
+        place-items: center;
+        color: #3a64a8;
+      }
+      .feature {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+      }
+      .split {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 310px;
+        gap: 20px;
+      }
+      .chart {
+        position: relative;
+        min-height: 370px;
+        background: radial-gradient(
+          ellipse at 50% 125%,
+          #e5edf8 0%,
+          #f8faff 70%
+        );
+        padding: 28px 20px 20px;
+        border-radius: 12px;
+        border: 1px solid #e2e9f2;
+      }
+      .conductor {
+        text-align: center;
+        margin: 30px auto 0;
+        border-top: 3px solid #a5b8d1;
+        width: 180px;
+        padding: 12px;
+        font-size: 12px;
+        letter-spacing: 2px;
+        color: #5f7594;
+      }
+      .sections {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: start;
+        gap: 16px;
+      }
+      .section {
+        flex: 1;
+        min-width: 140px;
+        max-width: 280px;
+        border: 1px solid #d5dff0;
+        border-radius: 55px 55px 12px 12px;
+        padding: 20px 12px 14px;
+        text-align: center;
+        background: #eaf1ff;
+      }
+      .section:nth-child(3n + 2) {
+        background: #edf5f0;
+        border-color: #cfe3d7;
+      }
+      .section:nth-child(3n) {
+        background: #f5edfb;
+        border-color: #e3d4ef;
+      }
+      .section h3 {
+        font-size: 13px;
+        margin-bottom: 15px;
+      }
+      .seat-grid {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+      }
+      .seat {
+        border-radius: 12px;
+        background: #fff;
+        min-height: 66px;
+        min-width: 66px;
+        padding: 8px;
+        flex: 1;
+        max-width: 100px;
+        border: 1px solid #c8d7ec;
+        font-size: 12px;
+      }
+      .seat strong {
+        display: block;
+        font-size: 13px;
+        margin-bottom: 4px;
+      }
+      .seat.selected {
+        outline: 3px solid #285fc9;
+      }
+      .seat.absent {
+        background: #fce9e9;
+      }
+      .seat.late {
+        background: #fff0ce;
+      }
+      .seat.mine {
+        outline: 3px solid #22634f;
+      }
+      .tabs {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 22px;
+        flex-wrap: wrap;
+      }
+      .tabs button {
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        border-radius: 0;
+        border-bottom: 2px solid transparent;
+      }
+      .tabs .active {
+        color: var(--blue);
+        border-bottom-color: var(--blue);
+      }
+      .score-field {
+        display: grid;
+        grid-template-columns: 1fr 100px 40px;
+        gap: 12px;
+        align-items: center;
+        margin-bottom: 16px;
+      }
+      .score-field label {
+        margin: 0;
+      }
+      .score-total {
+        font:
+          800 44px Manrope,
+          sans-serif;
+        color: var(--blue);
+      }
+      .empty {
+        text-align: center;
+        padding: 40px 20px;
+        color: var(--muted);
+      }
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: #142b4c88;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        z-index: 40;
+      }
+      .modal {
+        background: white;
+        padding: 28px;
+        border-radius: 16px;
+        max-width: 650px;
+        width: 100%;
+        max-height: 88vh;
+        overflow: auto;
+        box-shadow: 0 20px 90px #0b1a3540;
+      }
+      .modal-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 22px;
+      }
+      .modal-head h2 {
+        margin: 0;
+      }
+      .modal .actions {
+        justify-content: flex-end;
+        margin-top: 20px;
+      }
+      .toast {
+        position: fixed;
+        bottom: 25px;
+        right: 25px;
+        z-index: 60;
+        background: #173d32;
+        color: white;
+        padding: 15px 22px;
+        border-radius: 10px;
+        box-shadow: 0 5px 30px #0002;
+        max-width: calc(100vw - 40px);
+        font-size: 14px;
+      }
+      .login {
+        min-height: 100vh;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        background: white;
+      }
+      .login-story {
+        background: var(--navy);
+        color: white;
+        padding: 60px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        position: relative;
+        overflow: hidden;
+      }
+      .login-story:after {
+        content: "♫";
+        position: absolute;
+        font: 500px Georgia;
+        color: #ffffff05;
+        bottom: 0;
+        right: -40px;
+        pointer-events: none;
+      }
+      .login-story h1 {
+        font-size: 50px;
+        max-width: 500px;
+        letter-spacing: -2px;
+        line-height: 1.13;
+      }
+      .login-story p {
+        color: #b8c9df;
+        max-width: 400px;
+        font-size: 18px;
+      }
+      .login-main {
+        display: grid;
+        place-items: center;
+        padding: 50px;
+      }
+      .login-box {
+        width: 100%;
+        max-width: 410px;
+      }
+      .login-box h1 {
+        font-size: 29px;
+      }
+      .login-box button {
+        width: 100%;
+        margin-bottom: 12px;
+      }
+      .role-options {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin: 24px 0;
+      }
+      .role-options button {
+        text-align: left;
+        padding: 18px;
+      }
+      .role-options .active {
+        border: 2px solid var(--blue);
+        background: #f0f5ff;
+      }
+      .login-foot {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 20px;
+      }
+      .check {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 14px;
+      }
+      .check input {
+        width: 18px;
+        min-height: auto;
+      }
+      .music-sheet {
+        background: #fff;
+        padding: 25px;
+        border: 1px solid #d0d9e4;
+        min-height: 270px;
+        position: relative;
+      }
+      .staff {
+        height: 50px;
+        margin: 24px 0;
+        background: repeating-linear-gradient(
+          to bottom,
+          transparent 0,
+          transparent 9px,
+          #8a95a5 9px,
+          #8a95a5 10px
+        );
+        font-size: 28px;
+        letter-spacing: 20px;
+        overflow: hidden;
+      }
+      .annotation {
+        color: #b33434;
+        font-style: italic;
+        position: absolute;
+        top: 100px;
+        left: 120px;
+      }
+      .print-title {
+        display: none;
+      }
+      @media (max-width: 1100px) {
+        .stats {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .cols3 {
+          grid-template-columns: 1fr;
+        }
+        .split {
+          grid-template-columns: 1fr;
+        }
+        .sidebar {
+          width: 210px;
+        }
+        .shell {
+          grid-template-columns: 210px minmax(0, 1fr);
+        }
+        .content {
+          padding: 25px;
+        }
+        .topbar {
+          padding: 0 25px;
+        }
+      }
+      @media (max-width: 750px) {
+        .shell {
+          display: block;
+        }
+        .sidebar {
+          position: static;
+          width: auto;
+          padding: 16px;
+        }
+        .sidebar .subbrand,
+        .sidebar-bottom {
+          display: none;
+        }
+        .nav {
+          display: flex;
+          overflow: auto;
+          margin-top: 16px;
+          gap: 3px;
+        }
+        .nav button {
+          white-space: nowrap;
+          font-size: 13px;
+          padding: 9px;
+        }
+        .nav svg {
+          display: none;
+        }
+        .workspace {
+          display: block;
+        }
+        .topbar {
+          height: auto;
+          min-height: 70px;
+          padding: 14px;
+          flex-wrap: wrap;
+        }
+        .topbar .term {
+          display: none;
+        }
+        .content {
+          padding: 24px 16px;
+        }
+        .page-head {
+          flex-direction: column;
+        }
+        .cols2,
+        .login {
+          grid-template-columns: 1fr;
+        }
+        .login-story {
+          display: none;
+        }
+        .login-main {
+          padding: 30px 22px;
+        }
+        .stats {
+          gap: 10px;
+        }
+        .stat {
+          padding: 15px;
+        }
+        .account .identity {
+          display: none;
+        }
+        .section {
+          min-width: 130px;
+        }
+        .card {
+          padding: 18px;
+        }
+        .modal {
+          padding: 20px;
+        }
+      }
+      @media print {
+        .sidebar,
+        .topbar,
+        .page-head .actions,
+        .toolbar,
+        .tabs,
+        .toast,
+        .notice,
+        .no-print,
+        .split > aside {
+          display: none !important;
+        }
+        .shell,
+        .workspace,
+        .split {
+          display: block;
+        }
+        .content {
+          padding: 0;
+          max-width: none;
+        }
+        .card {
+          border: 0;
+          padding: 12px;
+        }
+        .print-title {
+          display: block;
+        }
+        body {
+          background: white;
+        }
+        .chart,
+        .section {
+          break-inside: avoid;
+          print-color-adjust: exact;
+        }
+        .seat {
+          color: black;
+        }
+        .page-head {
+          margin-bottom: 12px;
+        }
+      }
+
+      /* Bergen County Technical Schools reference: black, gold, Merriweather, Manrope. */
+      :root {
+        --ink: #272727;
+        --muted: #686868;
+        --line: #ddd;
+        --blue: #765900;
+        --navy: #000;
+        --bg: #fff;
+        --green: #306047;
+        --radius: 2px;
+      }
+      body {
+        font-family: Manrope, Arial, sans-serif;
+        background: #fff;
+        color: #272727;
+      }
+      h1,
+      h2,
+      h3,
+      .brand {
+        font-family: Merriweather, Georgia, serif;
+        letter-spacing: 0;
+        font-weight: 400;
+      }
+      h1 {
+        font-size: 28px;
+      }
+      h2 {
+        font-size: 21px;
+      }
+      h3 {
+        font-size: 16px;
+      }
+      .brand {
+        font-size: 27px;
+        color: #fecd2f;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        border-radius: 2px;
+      }
+      button {
+        font-weight: 600;
+      }
+      button:hover:not(:disabled) {
+        background: #f7f0d9;
+        border-color: #a38736;
+      }
+      .primary {
+        background: #272727;
+        border-color: #272727;
+        color: #fecd2f;
+      }
+      .primary:hover:not(:disabled) {
+        background: #444;
+        color: #ffe179;
+      }
+      .shell {
+        display: block;
+      }
+      .sidebar {
+        position: static;
+        inset: auto;
+        width: 100%;
+        padding: 25px max(28px, calc((100vw - 1400px) / 2));
+        background: #000;
+        border-top: 10px solid #272727;
+        border-bottom: 4px solid #fecd2f;
+        display: block;
+      }
+      .sidebar .subbrand {
+        color: #fff;
+        font-size: 13px;
+        margin: 8px 0 22px;
+        letter-spacing: 0.7px;
+      }
+      .mark {
+        background: transparent;
+        color: #fecd2f;
+        border: 1px solid #fecd2f;
+        border-radius: 0;
+      }
+      .nav {
+        display: flex;
+        gap: 8px;
+        overflow: auto;
+      }
+      .nav button {
+        white-space: nowrap;
+        color: #fff;
+        border-radius: 0;
+        padding: 12px 20px;
+        background: transparent;
+        border: 0;
+      }
+      .nav button.active {
+        color: #fecd2f;
+        background: #272727;
+      }
+      .nav button:hover:not(:disabled) {
+        background: #272727;
+        color: #fecd2f;
+      }
+      .nav svg {
+        display: none;
+      }
+      .sidebar-bottom {
+        display: none;
+      }
+      .workspace {
+        display: block;
+      }
+      .topbar {
+        justify-content: flex-end;
+        height: 66px;
+        border-bottom: 1px solid #ddd;
+        padding: 10px max(28px, calc((100vw - 1400px) / 2));
+        background: #f5f5f5;
+      }
+      .account {
+        margin-left: auto;
+      }
+      .account-name {
+        border: 0;
+        background: transparent;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 3px 10px;
+      }
+      .avatar {
+        background: #f5e7b3;
+        color: #352c10;
+      }
+      .sample {
+        background: #f3ecd8;
+        color: #68521e;
+      }
+      .content {
+        padding: 30px 32px 60px;
+        max-width: 1464px;
+      }
+      .card,
+      .stat {
+        border-radius: 2px;
+        box-shadow: none;
+      }
+      .card h2 {
+        padding-bottom: 12px;
+        border-bottom: 3px solid #fecd2f;
+      }
+      .stats {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .stat strong,
+      .score-total {
+        font-family: Manrope, sans-serif;
+        color: #272727;
+      }
+      .notice {
+        background: #f6f4ed;
+        border-color: #dcd4bc;
+        color: #5c5238;
+      }
+      .badge.blue {
+        background: #f5edcf;
+        color: #67521d;
+      }
+      .eyebrow {
+        display: none;
+      }
+      .login {
+        display: block;
+        background: #fff;
+      }
+      .login-story {
+        display: block;
+        background: #000;
+        border-bottom: 4px solid #fecd2f;
+        padding: 35px max(30px, calc((100vw - 1200px) / 2));
+        min-height: 0;
+      }
+      .login-story:after {
+        display: none;
+      }
+      .login-main {
+        padding: 55px 25px;
+      }
+      .login-box {
+        max-width: 460px;
+      }
+      .role-options .active {
+        border-color: #b49126;
+        background: #fcf7e7;
+      }
+      .login-foot {
+        font-size: 13px;
+      }
+      .tabs button.active {
+        color: #6c5200;
+        border-color: #b18b13;
+      }
+      .ensemble-tabs {
+        margin-bottom: 24px;
+        border-bottom: 1px solid #ddd;
+      }
+      .ensemble-tabs button {
+        border-radius: 0;
+      }
+      .ensemble-tabs button.active {
+        background: #272727;
+        color: #fecd2f;
+        border-color: #272727;
+      }
+      .progress i {
+        background: #a88b29;
+      }
+      .round-icon {
+        background: #f5edcf;
+        color: #6c5200;
+      }
+      .toast {
+        background: #272727;
+        color: #fff;
+      }
+      .chart {
+        background: #faf9f5;
+        border-color: #ddd;
+      }
+      .section {
+        background: #f5efd9;
+        border-color: #d5c58d;
+      }
+      .section:nth-child(3n + 2) {
+        background: #edf1eb;
+        border-color: #c7d0be;
+      }
+      .section:nth-child(3n) {
+        background: #f0edf3;
+        border-color: #d6ccd9;
+      }
+      .seat {
+        border-color: #bfb9a4;
+      }
+      .seat.selected {
+        outline-color: #8f6e00;
+      }
+      .score-total {
+        color: #705400;
+      }
+      .account-emails {
+        padding: 0;
+        list-style: none;
+      }
+      .account-emails li {
+        padding: 12px 0;
+        border-bottom: 1px solid #ddd;
+        overflow-wrap: anywhere;
+      }
+      @media (max-width: 750px) {
+        .sidebar {
+          padding: 20px 16px;
+        }
+        .sidebar .subbrand {
+          display: block;
+        }
+        .nav {
+          margin-top: 14px;
+        }
+        .nav button {
+          font-size: 14px;
+          padding: 10px 13px;
+        }
+        .topbar {
+          padding: 10px 12px;
+          min-height: 62px;
+        }
+        .account .identity {
+          display: block;
+        }
+        .account .identity strong {
+          font-size: 13px;
+        }
+        .content {
+          padding: 25px 16px;
+        }
+        .stats {
+          grid-template-columns: 1fr;
+        }
+        .login-story {
+          display: block;
+          padding: 25px;
+        }
+        .login-main {
+          padding: 32px 20px;
+        }
+        .brand {
+          font-size: 24px;
+        }
+      }
+      @media print {
+        .sidebar,
+        .topbar,
+        .ensemble-tabs {
+          display: none !important;
+        }
+        .content {
+          padding: 0;
+        }
+        .card h2 {
+          border-bottom: 1px solid #aaa;
+        }
+      }
+      .seat {
+        cursor: grab;
+        touch-action: none;
+      }
+      .seat:active {
+        cursor: grabbing;
+      }
+      .seat.dragging {
+        opacity: 0.45;
+      }
+      .seat.drop-target {
+        outline: 3px dashed #8f6e00;
+        background: #fff2ba;
+      }
+      .application-entry {
+        padding: 10px 0 15px;
+        border-bottom: 1px solid #ddd;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-session="<?= sessionKey ?>"
+      data-error="<?= signInError ?>"
+    ></div>
+    <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+    <script id="model">
+      const EZModel = (() => {
+        const rubric = {
+          Winds: [
+            { name: "Tone", max: 25 },
+            { name: "Intonation", max: 25 },
+            { name: "Rhythm", max: 25 },
+            { name: "Sight reading", max: 25 },
+          ],
+          Strings: [
+            { name: "Tone", max: 20 },
+            { name: "Intonation", max: 30 },
+            { name: "Technique", max: 30 },
+            { name: "Sight reading", max: 20 },
+          ],
+          Percussion: [
+            { name: "Rhythmic accuracy", max: 40 },
+            { name: "Technique", max: 35 },
+            { name: "Sight reading", max: 25 },
+          ],
+          Voice: [
+            { name: "Tone", max: 30 },
+            { name: "Pitch accuracy", max: 30 },
+            { name: "Diction", max: 20 },
+            { name: "Sight singing", max: 20 },
+          ],
+        };
+        const group = (section) =>
+          ["Violin I", "Violin II", "Viola", "Cello", "Double bass"].includes(
+            section,
+          )
+            ? "Strings"
+            : ["Soprano", "Alto", "Tenor", "Bass"].includes(section)
+              ? "Voice"
+              : section === "Percussion"
+                ? "Percussion"
+                : "Winds";
+        function seed() {
+          const people = [
+            ["Maya Chen", 11, "Flute", 92, "orchestra"],
+            ["Ethan Park", 9, "Flute", 96, "orchestra"],
+            ["Sofia Rivera", 12, "Flute", 89, "orchestra"],
+            ["Noah Williams", 10, "Flute", 87, "orchestra"],
+            ["Olivia Shah", 11, "Violin I", 95, "orchestra"],
+            ["Daniel Kim", 12, "Violin I", 95, "orchestra"],
+            ["Ava Patel", 9, "Violin I", 91, "orchestra"],
+            ["Liam Brooks", 10, "Violin II", 85, "orchestra"],
+            ["Grace Lee", 11, "Viola", 88, "orchestra"],
+            ["Lucas Martin", 12, "Cello", 93, "orchestra"],
+            ["Isabella Nguyen", 10, "Double bass", 86, "orchestra"],
+            ["Amir Hassan", 11, "Clarinet", 90, "band"],
+            ["Chloe Davis", 10, "Trumpet", 88, "band"],
+            ["Leo Wilson", 9, "Percussion", 94, "band"],
+            ["Zoe Garcia", 12, "Flute", 93, "band"],
+            ["Aria Thompson", 11, "Soprano", 94, "choir"],
+            ["Benjamin Liu", 10, "Alto", 88, "choir"],
+            ["Ella Robinson", 12, "Tenor", 90, "choir"],
+            ["James Anderson", 9, "Bass", 86, "choir"],
+            ["Nora Evans", 9, "Violin II", null, "orchestra"],
+          ];
+          const students = people.map((p, i) => ({
+            id: "BCA-" + String(i + 1).padStart(3, "0"),
+            name: p[0],
+            grade: p[1],
+            section: p[2],
+            ensemble: p[4],
+            email:
+              i === 0
+                ? "maya.chen@example.com"
+                : p[0].toLowerCase().replace(" ", ".") + "@example.com",
+            instruments: [p[2]],
+            scores:
+              p[3] === null
+                ? null
+                : rubric[group(p[2])].map((x) =>
+                    Math.round((p[3] * x.max) / 100),
+                  ),
+            status: i === 19 ? "Pending" : "Accepted",
+            note: i === 0 ? "Also available for piccolo." : "",
+          }));
+          return {
+            version: 1,
+            students,
+            sectionDefinitions: Object.fromEntries(
+              ["orchestra", "band", "choir"].map((id) => [
+                id,
+                [
+                  ...new Set(
+                    students
+                      .filter((s) => s.ensemble === id)
+                      .map((s) => s.section),
+                  ),
+                ],
+              ]),
+            ),
+            rosters: Object.fromEntries(
+              ["orchestra", "band", "choir"].map((id) => [
+                id,
+                Object.fromEntries(
+                  students
+                    .filter((s) => s.ensemble === id)
+                    .map((s) => [s.id, s.status]),
+                ),
+              ]),
+            ),
+            parts: Object.fromEntries(
+              ["orchestra", "band", "choir"].map((id) => [
+                id,
+                Object.fromEntries(
+                  students
+                    .filter((s) => s.ensemble === id)
+                    .map((s) => [s.id, s.section]),
+                ),
+              ]),
+            ),
+            rubrics: rubric,
+            ensembles: [
+              {
+                id: "orchestra",
+                name: "Symphony Orchestra",
+                kind: "Orchestra",
+                threshold: 85,
+                date: "2027-01-14",
+                time: "15:30",
+                room: "Music Room 108",
+                open: true,
+              },
+              {
+                id: "band",
+                name: "Wind Ensemble",
+                kind: "Band",
+                threshold: 90,
+                date: "2027-01-15",
+                time: "15:30",
+                room: "Band Room 110",
+                open: true,
+              },
+              {
+                id: "choir",
+                name: "Concert Choir",
+                kind: "Choir",
+                threshold: 80,
+                date: "2027-01-19",
+                time: "15:30",
+                room: "Choir Room 112",
+                open: true,
+              },
+            ],
+            charts: {},
+            published: {},
+            comments: {},
+            attendance: {},
+            applications: [
+              {
+                id: "a1",
+                student: "BCA-001",
+                ensemble: "orchestra",
+                instrument: "Flute",
+                note: "Also available for piccolo.",
+                status: "Accepted",
+              },
+            ],
+            profile: {
+              id: "BCA-001",
+              name: "Maya Chen",
+              grade: 11,
+              email: "maya.chen@example.com",
+              instruments: ["Flute", "Piccolo"],
+              linkedEmail: "",
+              pendingEmail: "",
+            },
+            library: [
+              {
+                id: "CH-001",
+                title: "The Water Is Wide",
+                composer: "Traditional · arr. Sample",
+                voicing: "SATB",
+                location: "Cabinet A · Drawer 2",
+                copies: 45,
+                pages: 3,
+                notes: "Watch the breath before the final phrase.",
+              },
+              {
+                id: "CH-002",
+                title: "Dona Nobis Pacem",
+                composer: "Traditional",
+                voicing: "Three-part canon",
+                location: "Cabinet A · Drawer 4",
+                copies: 38,
+                pages: 2,
+                notes: "",
+              },
+              {
+                id: "OR-001",
+                title: "Spring Concert Study",
+                composer: "BCA demonstration score",
+                voicing: "Full orchestra",
+                location: "Cabinet C · Drawer 1",
+                copies: 32,
+                pages: 4,
+                notes: "",
+              },
+            ],
+            freshmanThreshold: 4,
+          };
+        }
+        const total = (s) =>
+          s.scores === null ? null : s.scores.reduce((a, b) => a + b, 0);
+        function roster(data, id) {
+          return data.students
+            .filter(
+              (s) =>
+                data.rosters[id]?.[s.id] &&
+                data.rosters[id][s.id] !== "Removed",
+            )
+            .map((s) => ({
+              ...s,
+              status: data.rosters[id][s.id],
+              section: data.parts[id][s.id] || s.section,
+            }));
+        }
+        function generate(data, id) {
+          const members = roster(data, id).filter(
+              (s) => s.status === "Accepted",
+            ),
+            sections = [...new Set(members.map((s) => s.section))];
+          return sections.flatMap((section) => {
+            let list = members
+              .filter((s) => s.section === section)
+              .sort(
+                (a, b) =>
+                  (total(b) ?? -1) - (total(a) ?? -1) ||
+                  a.name.localeCompare(b.name),
+              );
+            if (list.length >= data.freshmanThreshold && list[0]?.grade === 9) {
+              const index = list.findIndex((s) => s.grade !== 9);
+              if (index > 0) list.unshift(...list.splice(index, 1));
+            }
+            return list.map((s, i) => ({ id: s.id, section, seat: i + 1 }));
+          });
+        }
+        function reconcile(data, id) {
+          const accepted = roster(data, id).filter(
+            (s) => s.status === "Accepted",
+          );
+          const ids = new Set(accepted.map((s) => s.id));
+          const chart = (data.charts[id] || []).filter((s) => ids.has(s.id));
+          const seen = new Set(chart.map((s) => s.id));
+          accepted
+            .filter((s) => !seen.has(s.id))
+            .forEach((s) =>
+              chart.push({
+                id: s.id,
+                section: s.section,
+                seat: chart.filter((c) => c.section === s.section).length + 1,
+              }),
+            );
+          const counts = {};
+          return chart.map((s) => ({
+            ...s,
+            seat: (counts[s.section] = (counts[s.section] || 0) + 1),
+          }));
+        }
+        function move(chart, sourceId, targetId) {
+          const source = chart.find((c) => c.id === sourceId),
+            target = chart.find((c) => c.id === targetId);
+          if (!source || !target) throw Error("Choose a seat on this chart.");
+          if (source.section !== target.section)
+            throw Error("Move students within their own instrument section.");
+          if (sourceId === targetId) return chart;
+          const section = chart.filter((c) => c.section === source.section),
+            from = section.findIndex((c) => c.id === sourceId),
+            to = section.findIndex((c) => c.id === targetId);
+          const reordered = section.slice();
+          reordered.splice(to, 0, ...reordered.splice(from, 1));
+          let index = 0;
+          return chart.map((c) =>
+            c.section === source.section
+              ? { ...reordered[index], seat: ++index }
+              : c,
+          );
+        }
+        function availableInstruments(data, ensembleId, exceptId) {
+          return data.profile.instruments.filter(
+            (instrument) =>
+              !data.applications.some(
+                (a) =>
+                  a.id !== exceptId &&
+                  a.student === data.profile.id &&
+                  a.ensemble === ensembleId &&
+                  a.instrument === instrument,
+              ),
+          );
+        }
+        function register(data, registration) {
+          const { ensemble, instrument, note = "", existing } = registration;
+          if (!data.profile.instruments.includes(instrument))
+            throw Error("Add this instrument to your profile first.");
+          const target = data.ensembles.find((e) => e.id === ensemble);
+          if (!target) throw Error("Choose an ensemble.");
+          const current =
+            existing &&
+            data.applications.find(
+              (a) =>
+                a.id === existing &&
+                a.student === data.profile.id &&
+                a.ensemble === ensemble,
+            );
+          if (existing && !current)
+            throw Error("This registration was not found.");
+          if (!target.open && !current)
+            throw Error("This ensemble is not accepting registrations.");
+          if (
+            current?.status === "Accepted" &&
+            current.instrument !== instrument
+          )
+            throw Error(
+              "Ask your director to change an accepted audition instrument.",
+            );
+          if (
+            !availableInstruments(data, ensemble, existing).includes(instrument)
+          )
+            throw Error(
+              "You already registered for this ensemble on that instrument.",
+            );
+          if (current) {
+            current.instrument = instrument;
+            current.note = note;
+          } else {
+            data.applications.push({
+              id:
+                "a-" +
+                Date.now() +
+                "-" +
+                Math.random().toString(36).slice(2, 8),
+              student: data.profile.id,
+              ensemble,
+              instrument,
+              note,
+              status: "Pending",
+            });
+            if (
+              !data.rosters[ensemble][data.profile.id] ||
+              data.rosters[ensemble][data.profile.id] === "Removed"
+            )
+              data.rosters[ensemble][data.profile.id] = "Pending";
+            data.parts[ensemble][data.profile.id] ||= instrument;
+          }
+        }
+        function withdraw(data, id) {
+          const app = data.applications.find(
+            (a) => a.id === id && a.student === data.profile.id,
+          );
+          if (!app || app.status !== "Pending")
+            throw Error("Only a pending registration can be withdrawn.");
+          data.applications = data.applications.filter((a) => a.id !== id);
+          const remaining = data.applications.filter(
+            (a) => a.student === app.student && a.ensemble === app.ensemble,
+          );
+          if (remaining.some((a) => a.status === "Accepted"))
+            data.rosters[app.ensemble][app.student] = "Accepted";
+          else if (remaining.length)
+            data.rosters[app.ensemble][app.student] = "Pending";
+          else data.rosters[app.ensemble][app.student] = "Removed";
+          data.charts[app.ensemble] = reconcile(data, app.ensemble);
+        }
+        function csv(rows) {
+          return rows
+            .map((row) =>
+              row
+                .map((v) => {
+                  let text = String(v ?? "");
+                  if (/^[=+@\-]/.test(text)) text = "'" + text;
+                  return '"' + text.replaceAll('"', '""') + '"';
+                })
+                .join(","),
+            )
+            .join("\r\n");
+        }
+        return {
+          seed,
+          group,
+          total,
+          roster,
+          generate,
+          reconcile,
+          move,
+          availableInstruments,
+          register,
+          withdraw,
+          csv,
+        };
+      })();
+    </script>
+    <script id="app">
+      const titleCase = (text) =>
+        String(text).replace(
+          /(^|[\s/&-])([a-z])/g,
+          (_, space, letter) => space + letter.toUpperCase(),
+        );
+      const h = (type, props, ...children) =>
+        React.createElement(
+          type,
+          props,
+          ...(typeof type === "string" && /^(h[1-6]|th)$/.test(type)
+            ? children.map((child) =>
+                typeof child === "string" ? titleCase(child) : child,
+              )
+            : children),
+        );
+      const { useState, useEffect, useRef } = React;
+      const STORE = "ez-ensemble-rapid-v1";
+      const icons = {
+        home: "M3 10 12 3l9 7v11h-6v-7H9v7H3Z",
+        users:
+          "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75",
+        score: "M9 3H5v18h14V3h-4 M9 2h6v4H9Z M8 11h8 M8 16h8",
+        seats: "M4 4h6v6H4Z M14 4h6v6h-6Z M4 14h6v6H4Z M14 14h6v6h-6Z",
+        book: "M4 3h7v18H4Z M14 3h6v18h-6Z",
+        settings:
+          "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2",
+        music:
+          "M9 18V5l12-2v13 M9 8l12-2 M9 18a3 3 0 1 1-3-3c2 0 3 1 3 3 M21 16a3 3 0 1 1-3-3c2 0 3 1 3 3",
+      };
+      function Icon({ name }) {
+        return h(
+          "svg",
+          {
+            viewBox: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.6,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+            "aria-hidden": true,
+          },
+          h("path", { d: icons[name] || icons.music }),
+        );
+      }
+      function Button({ children, onClick, primary = false, ...props }) {
+        return h(
+          "button",
+          {
+            ...props,
+            className: (primary ? "primary " : "") + (props.className || ""),
+            onClick,
+            type: props.type || "button",
+          },
+          children,
+        );
+      }
+      function Field({ label, children, ...props }) {
+        return h("label", null, label, children || h("input", props));
+      }
+      function Select({ label, value, onChange, options, ...props }) {
+        const select = h(
+          "select",
+          { ...props, value, onChange: (e) => onChange(e.target.value) },
+          options.map((o) =>
+            h(
+              "option",
+              {
+                key: typeof o === "string" ? o : o.value,
+                value: typeof o === "string" ? o : o.value,
+              },
+              typeof o === "string" ? o : o.label,
+            ),
+          ),
+        );
+        return label ? h("label", null, label, select) : select;
+      }
+      function Badge({ children, tone = "" }) {
+        return h("span", { className: "badge " + tone }, children);
+      }
+      function Card({ title, children, className = "" }) {
+        return h(
+          "section",
+          { className: "card " + className },
+          title && h("h2", null, title),
+          children,
+        );
+      }
+      function Modal({ title, onClose, children }) {
+        const ref = useRef();
+        useEffect(() => {
+          const previous = document.activeElement;
+          const dialog = ref.current;
+          dialog.querySelector("button,input,select,textarea")?.focus();
+          function key(e) {
+            if (e.key === "Escape") onClose();
+            if (e.key === "Tab") {
+              const list = [
+                ...dialog.querySelectorAll(
+                  "button:not(:disabled),input,select,textarea,a[href]",
+                ),
+              ];
+              if (!list.length) return;
+              if (e.shiftKey && document.activeElement === list[0]) {
+                e.preventDefault();
+                list.at(-1).focus();
+              } else if (
+                !e.shiftKey &&
+                document.activeElement === list.at(-1)
+              ) {
+                e.preventDefault();
+                list[0].focus();
+              }
+            }
+          }
+          document.addEventListener("keydown", key);
+          return () => {
+            document.removeEventListener("keydown", key);
+            previous?.focus();
+          };
+        }, []);
+        return h(
+          "div",
+          {
+            className: "modal-backdrop",
+            onMouseDown: (e) => {
+              if (e.target === e.currentTarget) onClose();
+            },
+          },
+          h(
+            "section",
+            {
+              className: "modal",
+              role: "dialog",
+              "aria-modal": true,
+              "aria-label": title,
+              ref,
+            },
+            h(
+              "div",
+              { className: "modal-head" },
+              h("h2", null, title),
+              h(
+                Button,
+                {
+                  "aria-label": "Close dialog",
+                  onClick: onClose,
+                  className: "small",
+                },
+                "✕",
+              ),
+            ),
+            children,
+          ),
+        );
+      }
+      function Table({
+        headers,
+        rows,
+        empty = "No records match your filters.",
+      }) {
+        return h(
+          "div",
+          { className: "table-wrap" },
+          h(
+            "table",
+            null,
+            h(
+              "thead",
+              null,
+              h(
+                "tr",
+                null,
+                headers.map((x, i) => h("th", { key: i, scope: "col" }, x)),
+              ),
+            ),
+            h(
+              "tbody",
+              null,
+              rows.length
+                ? rows.map((row, i) =>
+                    h(
+                      "tr",
+                      { key: i },
+                      row.map((cell, j) => h("td", { key: j }, cell)),
+                    ),
+                  )
+                : h(
+                    "tr",
+                    null,
+                    h(
+                      "td",
+                      { colSpan: headers.length, className: "empty" },
+                      empty,
+                    ),
+                  ),
+            ),
+          ),
+        );
+      }
+      function download(name, content, type = "text/csv;charset=utf-8") {
+        const url = URL.createObjectURL(new Blob([content], { type }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        a.target = "_self";
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+      }
+      function rpc(name, ...args) {
+        return new Promise((resolve, reject) => {
+          if (!window.google?.script?.run)
+            return reject(
+              Error(
+                "Open the hosted EZ-Ensemble app to use Microsoft sign-in.",
+              ),
+            );
+          google.script.run
+            .withSuccessHandler(resolve)
+            .withFailureHandler(reject)
+            [name](...args);
+        });
+      }
+      function load() {
+        try {
+          const d = JSON.parse(localStorage.getItem(STORE));
+          if (
+            d?.version === 1 &&
+            Array.isArray(d.students) &&
+            d.rosters &&
+            d.parts &&
+            d.sectionDefinitions
+          )
+            return d;
+        } catch {}
+        return EZModel.seed();
+      }
+      function App() {
+        const [data, setData] = useState(load),
+          [user, setUser] = useState(null),
+          [page, setPage] = useState("Overview"),
+          [ensemble, setEnsemble] = useState("orchestra"),
+          [toast, setToast] = useState(""),
+          [modal, setModal] = useState(null),
+          [search, setSearch] = useState(""),
+          [filter, setFilter] = useState("All"),
+          [tab, setTab] = useState("Chart"),
+          [selected, setSelected] = useState([]),
+          [role, setRole] = useState("student"),
+          [loginURL, setLoginURL] = useState(""),
+          [authError, setAuthError] = useState(""),
+          [busy, setBusy] = useState(false),
+          [authSession, setAuthSession] = useState("");
+        const toastTimer = useRef();
+        const draggedSeat = useRef(null);
+        const [dragging, setDragging] = useState(null),
+          [dropTarget, setDropTarget] = useState(null);
+        const storageKey = useRef(STORE);
+        const isStaff = user?.role === "teacher";
+        const current =
+          data.ensembles.find((e) => e.id === ensemble) || data.ensembles[0];
+        const members =
+          isStaff && page !== "Seating"
+            ? data.students.map((s) => ({
+                ...s,
+                status: data.rosters[s.ensemble]?.[s.id] || s.status,
+                section: data.parts[s.ensemble]?.[s.id] || s.section,
+              }))
+            : EZModel.roster(data, ensemble);
+        const accepted = members.filter((s) => s.status === "Accepted");
+        const myStudent = data.students.find((s) => s.id === data.profile.id);
+        const myScore = EZModel.total(myStudent);
+        const chart = data.charts[ensemble] || [];
+        const publication = data.published[ensemble];
+        const selectedStudent = data.students.find((s) => s.id === selected[0]);
+        function notify(text) {
+          setToast(text);
+          clearTimeout(toastTimer.current);
+          toastTimer.current = setTimeout(() => setToast(""), 5500);
+        }
+        function update(fn, message) {
+          setData((previous) => {
+            const next = structuredClone(previous);
+            fn(next);
+            return next;
+          });
+          if (message) notify(message);
+        }
+        useEffect(() => {
+          try {
+            localStorage.setItem(storageKey.current, JSON.stringify(data));
+          } catch {
+            setAuthError(
+              "Browser storage is unavailable. Changes last only while this page is open.",
+            );
+          }
+        }, [data]);
+        function applyAccount(account, key) {
+          storageKey.current = STORE + ":" + account.id;
+          let next;
+          try {
+            next = JSON.parse(localStorage.getItem(storageKey.current));
+          } catch {}
+          if (!next?.version || !next.rosters) next = EZModel.seed();
+          next.profile.name = account.name;
+          next.profile.email = account.email;
+          const student = next.students.find((s) => s.id === next.profile.id);
+          student.name = account.name;
+          student.email = account.email;
+          setData(next);
+          setUser(account);
+          setAuthSession(key);
+          setAuthError("");
+          try {
+            sessionStorage.setItem("ez-session", key);
+            if (sessionStorage.getItem("ez-return-page") === "Account") {
+              setPage("Account");
+              sessionStorage.removeItem("ez-return-page");
+            }
+          } catch {}
+        }
+        useEffect(() => {
+          const root = document.getElementById("root");
+          let key = root.dataset.session;
+          const error = root.dataset.error;
+          if (error && !error.startsWith("<")) setAuthError(error);
+          if (!/^[a-f0-9-]{72}$/i.test(key || "")) {
+            try {
+              key = sessionStorage.getItem("ez-session");
+            } catch {}
+          }
+          if (/^[a-f0-9-]{72}$/i.test(key || "")) {
+            setBusy(true);
+            rpc("currentScorer", key)
+              .then((account) => {
+                if (account) applyAccount(account, key);
+                else {
+                  try {
+                    sessionStorage.removeItem("ez-session");
+                  } catch {}
+                  setAuthError("Your session expired. Please sign in again.");
+                }
+              })
+              .catch((e) => setAuthError(e.message))
+              .finally(() => setBusy(false));
+          }
+        }, []);
+        function go(name) {
+          setPage(name);
+          setSearch("");
+          setFilter("All");
+          setSelected([]);
+          setTab("Chart");
+        }
+        function enter(sampleRole) {
+          storageKey.current = STORE;
+          setUser({
+            role: sampleRole,
+            name:
+              sampleRole === "teacher" ? "Music director" : data.profile.name,
+            email:
+              sampleRole === "teacher"
+                ? "director@example.com"
+                : data.profile.email,
+            sample: true,
+          });
+          go("Overview");
+        }
+        async function signOut() {
+          try {
+            if (authSession) await rpc("logout", authSession);
+            try {
+              sessionStorage.removeItem("ez-session");
+            } catch {}
+            storageKey.current = STORE;
+            setData(load());
+            setUser(null);
+            setAuthSession("");
+            setLoginURL("");
+            go("Overview");
+          } catch (e) {
+            notify(e.message);
+          }
+        }
+        const exportData = (type) => {
+          let rows;
+          if (type === "catalog")
+            rows = [
+              [
+                "Catalog ID",
+                "Title",
+                "Composer",
+                "Voicing",
+                "Location",
+                "Copies",
+              ],
+              ...data.library.map((r) => [
+                r.id,
+                r.title,
+                r.composer,
+                r.voicing,
+                r.location,
+                r.copies,
+              ]),
+            ];
+          else if (type === "seating")
+            rows = [
+              ["Student ID", "Name", "Section", "Seat"],
+              ...chart.map((c) => [
+                c.id,
+                data.students.find((s) => s.id === c.id)?.name,
+                c.section,
+                c.seat,
+              ]),
+            ];
+          else
+            rows = [
+              [
+                "Student ID",
+                "Name",
+                "Grade",
+                "Section",
+                "Status",
+                ...(type === "scores" ? ["Total", "Rubric scores"] : []),
+              ],
+              ...members.map((s) => [
+                s.id,
+                s.name,
+                s.grade,
+                s.section,
+                s.status,
+                ...(type === "scores"
+                  ? [EZModel.total(s), s.scores?.join(" / ")]
+                  : []),
+              ]),
+            ];
+          download("EZ-Ensemble-" + type + ".csv", EZModel.csv(rows));
+          notify("CSV exported.");
+        };
+        function reconcile(d, id) {
+          d.charts[id] = EZModel.reconcile(d, id);
+        }
+        function setStatus(id, status) {
+          update(
+            (d) => {
+              const student = d.students.find((s) => s.id === id);
+              const target = student.ensemble;
+              student.status = status;
+              d.rosters[target][id] = status;
+              const app = d.applications.find(
+                (a) => a.student === id && a.ensemble === target,
+              );
+              if (app) app.status = status;
+              reconcile(d, target);
+            },
+            status === "Accepted"
+              ? "Student accepted."
+              : "Student removed from the roster.",
+          );
+        }
+        function openStudent(student) {
+          if (student) setEnsemble(student.ensemble);
+          setModal({
+            type: "student",
+            student: structuredClone(
+              student || {
+                id: "",
+                name: "",
+                grade: 9,
+                email: "",
+                section: current.kind === "Choir" ? "Soprano" : "Flute",
+                ensemble,
+                status: "Pending",
+                scores: null,
+                instruments: [],
+                note: "",
+              },
+            ),
+          });
+        }
+        function header(title, description, buttons) {
+          const titles = {
+            "A little less admin.\nA lot more music.": "Overview",
+            "Your next chapter starts here.": "Overview",
+            "Every instrument. Its own standard.": "Auditions",
+            "The right people, playing together.": "Roster",
+            "A place for every player.": "Seating chart",
+            "Find your place.": "Seating chart",
+            "Find your ensemble.": "Ensembles",
+            "One profile. Every opportunity.": "My profile",
+            "See where you stand.": "My results",
+          };
+          return h(
+            "div",
+            { className: "page-head" },
+            h("div", null, h("h1", null, titles[title] || title)),
+            buttons && h("div", { className: "actions" }, buttons),
+          );
+        }
+        function stats(items) {
+          return h(
+            "div",
+            { className: "stats" },
+            items.map(([label, value, detail]) =>
+              h(
+                "div",
+                { className: "stat", key: label },
+                h("span", null, titleCase(label)),
+                h("strong", null, value),
+                h("small", null, detail),
+              ),
+            ),
+          );
+        }
+        function scoreName(s) {
+          return s.scores === null
+            ? "Not scored"
+            : EZModel.total(s) +
+                " / " +
+                data.rubrics[
+                  EZModel.group(
+                    data.students.find((x) => x.id === s.id)?.section ||
+                      s.section,
+                  )
+                ].reduce((n, c) => n + c.max, 0);
+        }
+        function overview() {
+          if (!isStaff) return studentOverview();
+          const students = data.students,
+            scored = students.filter((s) => s.scores !== null).length;
+          return h(
+            React.Fragment,
+            null,
+            header("Overview"),
+            stats([
+              ["Registered students", students.length, ""],
+              ["Auditions scored", scored + "/" + students.length, ""],
+              ["Ensembles", data.ensembles.length, ""],
+            ]),
+            h(
+              "div",
+              { className: "grid cols2" },
+              h(
+                Card,
+                { title: "Auditions" },
+                h(
+                  "p",
+                  null,
+                  students.length -
+                    scored +
+                    (students.length - scored === 1
+                      ? " audition needs scores."
+                      : " auditions need scores."),
+                ),
+                h(
+                  Button,
+                  { onClick: () => go("Auditions") },
+                  "Review auditions",
+                ),
+              ),
+              h(
+                Card,
+                { title: "Ensembles" },
+                data.ensembles.map((e) =>
+                  h(
+                    "div",
+                    { className: "row", key: e.id },
+                    h(
+                      "div",
+                      null,
+                      h("h3", null, e.name),
+                      h(
+                        "p",
+                        null,
+                        EZModel.roster(data, e.id).length + " students",
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        function studentOverview() {
+          const mine = data.applications.filter(
+            (a) => a.student === data.profile.id,
+          );
+          return h(
+            React.Fragment,
+            null,
+            header("Overview"),
+            stats([
+              [
+                "My audition",
+                myScore ?? "Pending",
+                myScore === null ? "Awaiting review" : "Out of 100",
+              ],
+              ["Applications", mine.length, ""],
+              [
+                "My instrument",
+                data.profile.instruments[0],
+                "Grade " + data.profile.grade,
+              ],
+            ]),
+            h(
+              Card,
+              { title: "My applications" },
+              mine.length
+                ? mine.map((a) =>
+                    h(
+                      "div",
+                      { className: "row", key: a.id },
+                      h(
+                        "div",
+                        null,
+                        h(
+                          "h3",
+                          null,
+                          data.ensembles.find((e) => e.id === a.ensemble)?.name,
+                        ),
+                        h("p", null, a.instrument),
+                      ),
+                      h(
+                        Badge,
+                        { tone: a.status === "Accepted" ? "green" : "amber" },
+                        a.status,
+                      ),
+                    ),
+                  )
+                : h(
+                    "p",
+                    { className: "muted" },
+                    "You haven’t applied to an ensemble yet.",
+                  ),
+              h(
+                Button,
+                { onClick: () => go("Ensembles"), style: { marginTop: 20 } },
+                "Browse ensembles",
+              ),
+            ),
+          );
+        }
+
+        function audition() {
+          const filtered = members
+            .map((s) => ({
+              ...s,
+              section: data.students.find((x) => x.id === s.id).section,
+            }))
+            .filter(
+              (s) =>
+                (s.name + " " + s.section)
+                  .toLowerCase()
+                  .includes(search.toLowerCase()) &&
+                (filter === "All" ||
+                  (filter === "Not scored"
+                    ? s.scores === null
+                    : s.scores !== null)),
+            );
+          return h(
+            React.Fragment,
+            null,
+            header(
+              "Every instrument. Its own standard.",
+              "Review registrations and score auditions using the rubric assigned to each instrument group.",
+              [
+                h(
+                  Button,
+                  {
+                    key: "rubric",
+                    onClick: () =>
+                      setModal({
+                        type: "rubric",
+                        group: "Winds",
+                        categories: structuredClone(data.rubrics.Winds),
+                      }),
+                  },
+                  "Configure rubrics",
+                ),
+              ],
+            ),
+            h(
+              Card,
+              null,
+              h(
+                "div",
+                { className: "toolbar" },
+                h("input", {
+                  "aria-label": "Search auditions",
+                  placeholder: "Search student or instrument",
+                  value: search,
+                  onChange: (e) => setSearch(e.target.value),
+                }),
+                h(Select, {
+                  "aria-label": "Scoring status",
+                  value: filter,
+                  onChange: setFilter,
+                  options: ["All", "Not scored", "Scored"],
+                }),
+              ),
+              h(Table, {
+                headers: [
+                  "Student",
+                  "Instrument / rubric",
+                  "Audition total",
+                  "Decision",
+                  "",
+                ],
+                rows: filtered.map((s) => [
+                  h(
+                    "div",
+                    null,
+                    h("strong", null, s.name),
+                    h(
+                      "div",
+                      { className: "muted" },
+                      s.id + " · Grade " + s.grade,
+                    ),
+                  ),
+                  h(
+                    "div",
+                    null,
+                    s.section,
+                    h("div", { className: "muted" }, EZModel.group(s.section)),
+                  ),
+                  h(
+                    Badge,
+                    { tone: s.scores === null ? "amber" : "blue" },
+                    scoreName(s),
+                  ),
+                  h(
+                    Badge,
+                    { tone: s.status === "Accepted" ? "green" : "amber" },
+                    s.status,
+                  ),
+                  h(
+                    Button,
+                    {
+                      className: "small",
+                      onClick: () =>
+                        setModal({
+                          type: "score",
+                          id: s.id,
+                          scores: s.scores
+                            ? structuredClone(s.scores)
+                            : data.rubrics[EZModel.group(s.section)].map(
+                                () => "",
+                              ),
+                          note: s.note || "",
+                        }),
+                    },
+                    s.scores === null ? "Score audition" : "Review scores",
+                  ),
+                ]),
+              }),
+            ),
+          );
+        }
+        function roster() {
+          const sections = [...new Set(members.map((s) => s.section))];
+          const filtered = members.filter(
+            (s) =>
+              (s.name + " " + s.section)
+                .toLowerCase()
+                .includes(search.toLowerCase()) &&
+              (filter === "All" || s.section === filter),
+          );
+          const appRows = data.applications.filter(
+            (a) => a.status === "Pending",
+          );
+          return h(
+            React.Fragment,
+            null,
+            header(
+              "The right people, playing together.",
+              "Manage registrations, rankings, and add/drop changes for " +
+                current.name +
+                ".",
+              [
+                h(
+                  Button,
+                  { key: "export", onClick: () => exportData("roster") },
+                  "Export roster",
+                ),
+                h(
+                  Button,
+                  { key: "add", primary: true, onClick: () => openStudent() },
+                  "Add student",
+                ),
+              ],
+            ),
+            appRows.length > 0 &&
+              h(
+                Card,
+                {
+                  title: "New ensemble applications",
+                  className: "pending-applications",
+                },
+                appRows.map((a) =>
+                  h(
+                    "div",
+                    { className: "row", key: a.id },
+                    h(
+                      "div",
+                      null,
+                      h(
+                        "h3",
+                        null,
+                        data.students.find((s) => s.id === a.student)?.name ||
+                          "Student",
+                      ),
+                      h(
+                        "p",
+                        null,
+                        (data.ensembles.find((e) => e.id === a.ensemble)
+                          ?.name || "") +
+                          " · " +
+                          a.instrument +
+                          (a.note ? " · " + a.note : ""),
+                      ),
+                    ),
+                    h(
+                      Button,
+                      {
+                        className: "small",
+                        onClick: () =>
+                          update((d) => {
+                            const app = d.applications.find(
+                              (x) => x.id === a.id,
+                            );
+                            app.status = "Accepted";
+                            const s = d.students.find(
+                              (s) => s.id === a.student,
+                            );
+                            const alreadyAccepted =
+                              d.rosters[app.ensemble][s.id] === "Accepted";
+                            d.rosters[app.ensemble][s.id] = "Accepted";
+                            if (!alreadyAccepted)
+                              d.parts[app.ensemble][s.id] = app.instrument;
+                            if (s.ensemble === app.ensemble)
+                              s.status = "Accepted";
+                            reconcile(d, app.ensemble);
+                          }, "Application accepted."),
+                      },
+                      "Accept application",
+                    ),
+                  ),
+                ),
+              ),
+            h(
+              Card,
+              null,
+              h(
+                "div",
+                { className: "toolbar" },
+                h("input", {
+                  "aria-label": "Search roster",
+                  placeholder: "Search name or section",
+                  value: search,
+                  onChange: (e) => setSearch(e.target.value),
+                }),
+                h(Select, {
+                  "aria-label": "Filter section",
+                  value: filter,
+                  onChange: setFilter,
+                  options: ["All", ...sections],
+                }),
+              ),
+              h(Table, {
+                headers: [
+                  "Student",
+                  "Section",
+                  "Section rank",
+                  "Status",
+                  "Actions",
+                ],
+                rows: filtered.map((s) => {
+                  const peers = accepted
+                    .filter(
+                      (p) =>
+                        p.section === s.section && p.ensemble === s.ensemble,
+                    )
+                    .sort(
+                      (a, b) =>
+                        (EZModel.total(b) ?? -1) - (EZModel.total(a) ?? -1),
+                    );
+                  const tied =
+                    s.scores !== null &&
+                    peers.filter((p) => EZModel.total(p) === EZModel.total(s))
+                      .length > 1;
+                  return [
+                    h(
+                      "div",
+                      null,
+                      h("strong", null, s.name),
+                      h(
+                        "div",
+                        { className: "muted" },
+                        "Grade " + s.grade + " · " + s.id,
+                      ),
+                    ),
+                    s.section,
+                    h(
+                      "div",
+                      null,
+                      s.status === "Accepted" && s.scores !== null
+                        ? "#" +
+                            (peers.findIndex((p) => p.id === s.id) + 1) +
+                            " · " +
+                            scoreName(s)
+                        : "Awaiting placement",
+                      tied &&
+                        h(
+                          "div",
+                          null,
+                          h(Badge, { tone: "amber" }, "Tie · staff review"),
+                        ),
+                    ),
+                    h(
+                      Badge,
+                      { tone: s.status === "Accepted" ? "green" : "amber" },
+                      s.status,
+                    ),
+                    h(
+                      "div",
+                      { className: "actions" },
+                      h(
+                        Button,
+                        { className: "small", onClick: () => openStudent(s) },
+                        "Edit",
+                      ),
+                      h(
+                        Button,
+                        {
+                          className:
+                            "small " +
+                            (s.status === "Accepted" ? "danger" : ""),
+                          onClick: () =>
+                            s.status === "Accepted"
+                              ? setModal({ type: "remove", id: s.id })
+                              : setStatus(s.id, "Accepted"),
+                        },
+                        s.status === "Accepted" ? "Remove" : "Accept",
+                      ),
+                    ),
+                  ];
+                }),
+              }),
+            ),
+          );
+        }
+        function moveSeat(source, target) {
+          if (!source || !target || source === target) return;
+          try {
+            const next = EZModel.move(chart, source, target);
+            update((d) => (d.charts[ensemble] = next), "Seating updated.");
+            setSelected([source]);
+          } catch (e) {
+            notify(e.message);
+          } finally {
+            draggedSeat.current = null;
+            setDragging(null);
+            setDropTarget(null);
+          }
+        }
+        function seating() {
+          const sections = [
+            ...new Set([
+              ...(data.sectionDefinitions[ensemble] || []),
+              ...chart.map((c) => c.section),
+            ]),
+          ];
+          return h(
+            React.Fragment,
+            null,
+            header("Seating Chart", "", [
+              h(
+                Button,
+                {
+                  key: "generate",
+                  onClick: () => setModal({ type: "generate" }),
+                },
+                chart.length ? "Regenerate Draft" : "Generate Draft",
+              ),
+              h(
+                Button,
+                {
+                  key: "publish",
+                  primary: true,
+                  disabled: !chart.length,
+                  onClick: () =>
+                    update(
+                      (d) =>
+                        (d.published[ensemble] = {
+                          seats: structuredClone(d.charts[ensemble]),
+                          date: new Date().toISOString(),
+                        }),
+                      "Seating chart published.",
+                    ),
+                },
+                "Publish Chart",
+              ),
+            ]),
+            h(
+              "div",
+              { className: "toolbar" },
+              h(
+                Badge,
+                { tone: publication ? "green" : "amber" },
+                publication
+                  ? "Published " +
+                      new Date(publication.date).toLocaleDateString()
+                  : "Not Yet Published",
+              ),
+              h(
+                Button,
+                {
+                  className: "small",
+                  style: { marginLeft: "auto" },
+                  onClick: () => window.print(),
+                },
+                "Print Chart",
+              ),
+            ),
+            !chart.length
+              ? h(
+                  Card,
+                  null,
+                  h(
+                    "div",
+                    { className: "empty" },
+                    h("h2", null, "No Seating Chart Yet"),
+                    h(
+                      Button,
+                      {
+                        primary: true,
+                        onClick: () => setModal({ type: "generate" }),
+                      },
+                      "Generate Draft",
+                    ),
+                  ),
+                )
+              : h(
+                  "div",
+                  { className: "split" },
+                  h(
+                    Card,
+                    null,
+                    h(
+                      "div",
+                      { className: "chart" },
+                      h(
+                        "div",
+                        { className: "sections" },
+                        sections.map((section) =>
+                          h(
+                            "section",
+                            { className: "section", key: section },
+                            h(
+                              "h3",
+                              null,
+                              (current.kind === "Choir" ? "♫ " : "♪ ") +
+                                section,
+                            ),
+                            !chart.some((c) => c.section === section) &&
+                              h(
+                                "p",
+                                { className: "muted" },
+                                "No students assigned",
+                              ),
+                            h(
+                              "div",
+                              { className: "seat-grid" },
+                              chart
+                                .filter((c) => c.section === section)
+                                .map((c) => {
+                                  const student = data.students.find(
+                                    (s) => s.id === c.id,
+                                  );
+                                  return h(
+                                    "button",
+                                    {
+                                      key: c.id,
+                                      "data-seat-id": c.id,
+                                      draggable: true,
+                                      className:
+                                        "seat " +
+                                        (selected.includes(c.id)
+                                          ? "selected "
+                                          : "") +
+                                        (dragging === c.id ? "dragging " : "") +
+                                        (dropTarget === c.id
+                                          ? "drop-target"
+                                          : ""),
+                                      "aria-label":
+                                        student.name +
+                                        ", " +
+                                        section +
+                                        ", seat " +
+                                        c.seat,
+                                      "aria-description":
+                                        "Drag to another position in this section. With a keyboard, hold Alt and press an arrow key.",
+                                      "aria-pressed": selected.includes(c.id),
+                                      onClick: () => setSelected([c.id]),
+                                      onDragStart: (e) => {
+                                        draggedSeat.current = c.id;
+                                        e.dataTransfer.effectAllowed = "move";
+                                        e.dataTransfer.setData(
+                                          "text/plain",
+                                          c.id,
+                                        );
+                                        setDragging(c.id);
+                                      },
+                                      onDragOver: (e) => {
+                                        if (draggedSeat.current) {
+                                          e.preventDefault();
+                                          e.dataTransfer.dropEffect = "move";
+                                          setDropTarget(c.id);
+                                        }
+                                      },
+                                      onDragLeave: () => setDropTarget(null),
+                                      onDrop: (e) => {
+                                        e.preventDefault();
+                                        moveSeat(
+                                          draggedSeat.current ||
+                                            e.dataTransfer.getData(
+                                              "text/plain",
+                                            ),
+                                          c.id,
+                                        );
+                                      },
+                                      onDragEnd: () => {
+                                        draggedSeat.current = null;
+                                        setDragging(null);
+                                        setDropTarget(null);
+                                      },
+                                      onPointerDown: (e) => {
+                                        if (e.pointerType !== "touch") return;
+                                        draggedSeat.current = c.id;
+                                        e.currentTarget.setPointerCapture(
+                                          e.pointerId,
+                                        );
+                                        setDragging(c.id);
+                                      },
+                                      onPointerMove: (e) => {
+                                        if (
+                                          e.pointerType === "touch" &&
+                                          draggedSeat.current
+                                        ) {
+                                          const target = document
+                                            .elementFromPoint(
+                                              e.clientX,
+                                              e.clientY,
+                                            )
+                                            ?.closest("[data-seat-id]");
+                                          setDropTarget(
+                                            target?.dataset.seatId || null,
+                                          );
+                                        }
+                                      },
+                                      onPointerUp: (e) => {
+                                        if (e.pointerType !== "touch") return;
+                                        const target = document
+                                          .elementFromPoint(
+                                            e.clientX,
+                                            e.clientY,
+                                          )
+                                          ?.closest("[data-seat-id]");
+                                        moveSeat(
+                                          draggedSeat.current,
+                                          target?.dataset.seatId,
+                                        );
+                                        draggedSeat.current = null;
+                                        setDragging(null);
+                                        setDropTarget(null);
+                                      },
+                                      onPointerCancel: () => {
+                                        draggedSeat.current = null;
+                                        setDragging(null);
+                                        setDropTarget(null);
+                                      },
+                                      onKeyDown: (e) => {
+                                        if (
+                                          e.altKey &&
+                                          [
+                                            "ArrowLeft",
+                                            "ArrowUp",
+                                            "ArrowRight",
+                                            "ArrowDown",
+                                          ].includes(e.key)
+                                        ) {
+                                          e.preventDefault();
+                                          const peers = chart.filter(
+                                              (x) => x.section === section,
+                                            ),
+                                            index = peers.findIndex(
+                                              (x) => x.id === c.id,
+                                            ),
+                                            target =
+                                              peers[
+                                                index +
+                                                  ([
+                                                    "ArrowLeft",
+                                                    "ArrowUp",
+                                                  ].includes(e.key)
+                                                    ? -1
+                                                    : 1)
+                                              ];
+                                          if (target) moveSeat(c.id, target.id);
+                                        }
+                                      },
+                                    },
+                                    h(
+                                      "strong",
+                                      null,
+                                      c.seat +
+                                        " · " +
+                                        student.name.split(" ")[0],
+                                    ),
+                                    student.name.split(" ").slice(1).join(" "),
+                                  );
+                                }),
+                            ),
+                          ),
+                        ),
+                      ),
+                      h("div", { className: "conductor" }, "CONDUCTOR"),
+                    ),
+                  ),
+                  h(
+                    "aside",
+                    null,
+                    h(
+                      Card,
+                      { title: "Students & Sections" },
+                      selectedStudent
+                        ? h(
+                            React.Fragment,
+                            null,
+                            h("h3", null, selectedStudent.name),
+                            h(
+                              "p",
+                              { className: "muted" },
+                              (chart.find((c) => c.id === selectedStudent.id)
+                                ?.section || selectedStudent.section) +
+                                " · Grade " +
+                                selectedStudent.grade,
+                            ),
+                            h(
+                              Field,
+                              { label: "Private Staff Comment" },
+                              h("textarea", {
+                                key: selectedStudent.id,
+                                id: "staff-comment",
+                                defaultValue:
+                                  data.comments[selectedStudent.id] || "",
+                              }),
+                            ),
+                            h(
+                              Button,
+                              {
+                                className: "small",
+                                onClick: () =>
+                                  update(
+                                    (d) =>
+                                      (d.comments[selectedStudent.id] =
+                                        document.getElementById(
+                                          "staff-comment",
+                                        ).value),
+                                    "Private comment saved.",
+                                  ),
+                              },
+                              "Save Comment",
+                            ),
+                          )
+                        : h(
+                            "p",
+                            { className: "muted" },
+                            "Select a student to add a private note.",
+                          ),
+                      h(
+                        "div",
+                        { className: "grid", style: { marginTop: 20 } },
+                        h(
+                          Button,
+                          {
+                            className: "small",
+                            onClick: () =>
+                              setSelected([
+                                chart[Math.floor(Math.random() * chart.length)]
+                                  .id,
+                              ]),
+                          },
+                          "Select Random Student",
+                        ),
+                        h(
+                          Button,
+                          {
+                            className: "small",
+                            onClick: () => setModal({ type: "sections" }),
+                          },
+                          "Manage Sections",
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+          );
+        }
+        function ensemblesPage() {
+          const mine = data.applications.filter(
+            (a) => a.student === data.profile.id,
+          );
+          return h(
+            React.Fragment,
+            null,
+            header("Ensembles"),
+            h(
+              "div",
+              { className: "grid cols3" },
+              data.ensembles.map((e) => {
+                const apps = mine.filter((a) => a.ensemble === e.id),
+                  available = EZModel.availableInstruments(data, e.id);
+                return h(
+                  Card,
+                  { key: e.id, title: e.name },
+                  h(
+                    Badge,
+                    { tone: e.open ? "green" : "amber" },
+                    e.open ? "Applications Open" : "Applications Closed",
+                  ),
+                  h(
+                    "p",
+                    { className: "muted", style: { marginTop: 15 } },
+                    e.kind + " · Suggested score " + e.threshold + " / 100",
+                  ),
+                  h(
+                    "p",
+                    null,
+                    new Date(e.date + "T12:00:00").toLocaleDateString(
+                      undefined,
+                      { month: "long", day: "numeric", year: "numeric" },
+                    ) +
+                      " · " +
+                      e.time +
+                      " · " +
+                      e.room,
+                  ),
+                  apps.map((app) =>
+                    h(
+                      "div",
+                      { className: "application-entry", key: app.id },
+                      h(
+                        "div",
+                        { className: "row" },
+                        h("strong", null, app.instrument),
+                        h(
+                          Badge,
+                          {
+                            tone: app.status === "Accepted" ? "green" : "amber",
+                          },
+                          app.status,
+                        ),
+                      ),
+                      h(
+                        "div",
+                        { className: "actions" },
+                        h(
+                          Button,
+                          {
+                            className: "small",
+                            onClick: () =>
+                              setModal({
+                                type: "application",
+                                ensemble: e.id,
+                                instrument: app.instrument,
+                                note: app.note,
+                                existing: app.id,
+                              }),
+                          },
+                          "Edit Preferences",
+                        ),
+                        app.status === "Pending" &&
+                          h(
+                            Button,
+                            {
+                              className: "small danger",
+                              onClick: () =>
+                                setModal({ type: "withdraw", id: app.id }),
+                            },
+                            "Withdraw",
+                          ),
+                      ),
+                    ),
+                  ),
+                  h(
+                    Button,
+                    {
+                      primary: true,
+                      style: { marginTop: 20 },
+                      disabled: !e.open || !available.length,
+                      onClick: () =>
+                        setModal({
+                          type: "application",
+                          ensemble: e.id,
+                          instrument: available[0],
+                          note: "",
+                        }),
+                    },
+                    apps.length
+                      ? "Register Another Instrument"
+                      : "Register For Audition",
+                  ),
+                  !available.length &&
+                    h(
+                      "p",
+                      {
+                        className: "muted",
+                        style: { fontSize: 13, marginTop: 12 },
+                      },
+                      "All your profile instruments are registered. Add another instrument in My Profile to register again.",
+                    ),
+                );
+              }),
+            ),
+          );
+        }
+        function profile() {
+          return h(
+            React.Fragment,
+            null,
+            header(
+              "One profile. Every opportunity.",
+              "Keep your registration and instruments up to date as you grow.",
+            ),
+            h(
+              "div",
+              { className: "grid cols2" },
+              h(
+                Card,
+                { title: "Student information" },
+                h(
+                  "form",
+                  {
+                    onSubmit: (e) => {
+                      e.preventDefault();
+                      const form = new FormData(e.target);
+                      update((d) => {
+                        d.profile.name = form.get("name").trim();
+                        d.profile.grade = Number(form.get("grade"));
+                        const s = d.students.find((s) => s.id === d.profile.id);
+                        s.name = d.profile.name;
+                        s.grade = d.profile.grade;
+                      }, "Profile saved. Your student ID and audition history are unchanged.");
+                    },
+                  },
+                  h(Field, {
+                    label: "Full name",
+                    name: "name",
+                    defaultValue: data.profile.name,
+                    required: true,
+                    maxLength: 80,
+                  }),
+                  h(Select, {
+                    label: "Grade",
+                    name: "grade",
+                    value: String(data.profile.grade),
+                    onChange: (value) =>
+                      update((d) => (d.profile.grade = Number(value))),
+                    options: ["8", "9", "10", "11", "12"],
+                  }),
+                  h(Field, {
+                    label: "Student ID",
+                    value: data.profile.id,
+                    readOnly: true,
+                  }),
+                  h(
+                    "p",
+                    { className: "muted", style: { fontSize: 14 } },
+                    "Your student ID keeps your profile connected when your login changes.",
+                  ),
+                  h(Button, { primary: true, type: "submit" }, "Save profile"),
+                ),
+              ),
+              h(
+                Card,
+                { title: "My instruments & voice parts" },
+                data.profile.instruments.map((instrument) =>
+                  h(
+                    "div",
+                    { className: "row", key: instrument },
+                    h("strong", null, instrument),
+                    h(
+                      Button,
+                      {
+                        className: "small danger",
+                        disabled: data.profile.instruments.length === 1,
+                        onClick: () => {
+                          if (
+                            data.applications.some(
+                              (a) =>
+                                a.student === data.profile.id &&
+                                a.instrument === instrument,
+                            )
+                          ) {
+                            notify(
+                              "Withdraw this instrument’s registrations before removing it. Ask your director about accepted registrations.",
+                            );
+                            return;
+                          }
+                          update((d) => {
+                            d.profile.instruments =
+                              d.profile.instruments.filter(
+                                (x) => x !== instrument,
+                              );
+                          }, "Instrument removed from your profile.");
+                        },
+                      },
+                      "Remove",
+                    ),
+                  ),
+                ),
+                h(
+                  Button,
+                  {
+                    style: { marginTop: 20 },
+                    onClick: () =>
+                      setModal({ type: "instrument", instrument: "Violin I" }),
+                  },
+                  "Add instrument or voice part",
+                ),
+                h(
+                  "div",
+                  { className: "notice", style: { marginTop: 20 } },
+                  "Editing your profile does not change staff-entered audition scores or an accepted ensemble placement.",
+                ),
+              ),
+            ),
+          );
+        }
+        function results() {
+          const mine = data.applications.filter(
+            (a) => a.student === data.profile.id,
+          );
+          return h(
+            React.Fragment,
+            null,
+            header(
+              "See where you stand.",
+              "Your audition result and ensemble recommendations. Other students’ scores stay private.",
+            ),
+            h(
+              "div",
+              { className: "grid cols2" },
+              h(
+                Card,
+                { title: myStudent.section + " audition" },
+                h(
+                  "div",
+                  { className: "score-total" },
+                  myScore ?? "Pending",
+                  myScore !== null &&
+                    h(
+                      "span",
+                      { style: { fontSize: 18, color: "var(--muted)" } },
+                      " / 100",
+                    ),
+                ),
+                h(
+                  "p",
+                  { className: "muted", style: { marginTop: 12 } },
+                  myScore === null
+                    ? "Your director has not scored this audition yet."
+                    : "This total was entered by your music director.",
+                ),
+              ),
+              h(
+                Card,
+                { title: "Ensemble recommendations" },
+                data.ensembles.map((e) =>
+                  h(
+                    "div",
+                    { className: "row", key: e.id },
+                    h(
+                      "div",
+                      null,
+                      h("h3", null, e.name),
+                      h("p", null, "Suggested score: " + e.threshold),
+                    ),
+                    h(
+                      Badge,
+                      {
+                        tone:
+                          myScore !== null && myScore >= e.threshold
+                            ? "green"
+                            : "amber",
+                      },
+                      myScore === null
+                        ? "Audition needed"
+                        : myScore >= e.threshold
+                          ? "Recommended"
+                          : "Apply with review",
+                    ),
+                  ),
+                ),
+                h(
+                  Button,
+                  {
+                    style: { marginTop: 20 },
+                    primary: true,
+                    onClick: () => go("Ensembles"),
+                  },
+                  "Explore & apply",
+                ),
+              ),
+            ),
+            h(
+              Card,
+              {
+                title: "My ensemble decisions",
+                className: "decisions",
+                style: { marginTop: 20 },
+              },
+              h(Table, {
+                headers: ["Ensemble", "Instrument", "Decision"],
+                rows: mine.map((a) => [
+                  data.ensembles.find((e) => e.id === a.ensemble)?.name,
+                  a.instrument,
+                  h(
+                    Badge,
+                    { tone: a.status === "Accepted" ? "green" : "amber" },
+                    a.status,
+                  ),
+                ]),
+              }),
+            ),
+          );
+        }
+        function settings() {
+          return h(
+            React.Fragment,
+            null,
+            header("Settings"),
+            h(
+              Card,
+              { title: "Ensembles" },
+              data.ensembles.map((e) =>
+                h(
+                  "div",
+                  { className: "row", key: e.id },
+                  h(
+                    "div",
+                    null,
+                    h("h3", null, e.name),
+                    h(
+                      "p",
+                      null,
+                      e.kind +
+                        " · " +
+                        (e.open ? "Applications open" : "Applications closed"),
+                    ),
+                  ),
+                  h(
+                    Button,
+                    {
+                      onClick: () =>
+                        setModal({
+                          type: "ensemble",
+                          record: structuredClone(e),
+                        }),
+                    },
+                    "Edit",
+                  ),
+                ),
+              ),
+              h(
+                Button,
+                {
+                  style: { marginTop: 18 },
+                  onClick: () =>
+                    setModal({
+                      type: "ensemble",
+                      record: {
+                        id: "",
+                        name: "",
+                        kind: "Orchestra",
+                        threshold: 85,
+                        date: "2027-01-20",
+                        time: "15:30",
+                        room: "Music Room 108",
+                        open: true,
+                      },
+                    }),
+                },
+                "Create ensemble",
+              ),
+            ),
+          );
+        }
+        function accountSettings() {
+          return h(
+            React.Fragment,
+            null,
+            header("Account"),
+            h(
+              "div",
+              { className: "grid cols2" },
+              h(
+                Card,
+                { title: "Profile" },
+                h(
+                  "form",
+                  {
+                    onSubmit: async (e) => {
+                      e.preventDefault();
+                      const name = new FormData(e.target).get("name").trim();
+                      if (!name) {
+                        notify("Enter your name.");
+                        return;
+                      }
+                      setBusy(true);
+                      try {
+                        if (authSession) {
+                          const updated = await rpc(
+                            "saveAccount",
+                            authSession,
+                            { name },
+                          );
+                          setUser(updated);
+                        } else setUser({ ...user, name });
+                        update((d) => {
+                          d.profile.name = name;
+                          d.students.find((s) => s.id === d.profile.id).name =
+                            name;
+                        }, "Profile saved.");
+                      } catch (e) {
+                        notify(e.message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    },
+                  },
+                  h(Field, {
+                    label: "Display name",
+                    name: "name",
+                    defaultValue: user.name,
+                    required: true,
+                    maxLength: 80,
+                    key: user.name,
+                  }),
+                  h(Field, {
+                    label: "Primary Microsoft email",
+                    value: user.email,
+                    readOnly: true,
+                  }),
+                  h(
+                    Button,
+                    { primary: true, type: "submit", disabled: busy },
+                    "Save profile",
+                  ),
+                ),
+              ),
+              h(
+                Card,
+                { title: "Microsoft accounts" },
+                h(
+                  "ul",
+                  { className: "account-emails" },
+                  (user.emails || [user.email]).map((email) =>
+                    h("li", { key: email }, email),
+                  ),
+                ),
+                h(
+                  "p",
+                  { className: "muted" },
+                  "Link another Microsoft account to keep the same EZ-Ensemble profile.",
+                ),
+                h(
+                  Button,
+                  {
+                    disabled: busy || !authSession,
+                    onClick: async () => {
+                      setBusy(true);
+                      try {
+                        const url = await rpc("startAccountLink", authSession);
+                        try {
+                          sessionStorage.setItem("ez-return-page", "Account");
+                        } catch {}
+                        setModal({ type: "linkAccount", url });
+                      } catch (e) {
+                        notify(e.message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    },
+                  },
+                  "Link Microsoft account",
+                ),
+                !authSession &&
+                  h(
+                    "p",
+                    {
+                      className: "muted",
+                      style: { fontSize: 13, marginTop: 12 },
+                    },
+                    "Sign in with Microsoft to link an account.",
+                  ),
+                h(
+                  "p",
+                  {
+                    style: { fontSize: 13, marginTop: 18 },
+                    className: "muted",
+                  },
+                  "Your Microsoft password is managed by Microsoft.",
+                ),
+              ),
+            ),
+          );
+        }
+
+        const instrumentOptions = [
+          "Flute",
+          "Piccolo",
+          "Oboe",
+          "Clarinet",
+          "Bassoon",
+          "Saxophone",
+          "Trumpet",
+          "Horn",
+          "Trombone",
+          "Tuba",
+          "Percussion",
+          "Violin I",
+          "Violin II",
+          "Viola",
+          "Cello",
+          "Double bass",
+          "Piano",
+          "Soprano",
+          "Alto",
+          "Tenor",
+          "Bass",
+        ];
+        function modalContent() {
+          if (!modal) return null;
+          const m = modal;
+          const close = () => setModal(null);
+          const change = (patch) => setModal({ ...m, ...patch });
+          const footer = (label, onClick, disabled = false) =>
+            h(
+              "div",
+              { className: "actions" },
+              h(Button, { onClick: close }, "Cancel"),
+              h(Button, { primary: true, onClick, disabled }, label),
+            );
+          if (m.type === "score") {
+            const student = data.students.find((s) => s.id === m.id),
+              rubric = data.rubrics[EZModel.group(student.section)];
+            return h(
+              Modal,
+              { title: "Audition · " + student.name, onClose: close },
+              h(
+                "p",
+                { className: "muted" },
+                student.section +
+                  " · " +
+                  EZModel.group(student.section) +
+                  " rubric",
+              ),
+              rubric.map((c, i) =>
+                h(
+                  "div",
+                  { className: "score-field", key: i },
+                  h("label", { htmlFor: "score-" + i }, c.name),
+                  h("input", {
+                    id: "score-" + i,
+                    type: "number",
+                    min: 0,
+                    max: c.max,
+                    step: 1,
+                    value: m.scores[i] ?? "",
+                    onChange: (e) =>
+                      change({
+                        scores: m.scores.map((s, j) =>
+                          j === i ? e.target.value : s,
+                        ),
+                      }),
+                  }),
+                  h("span", { className: "muted" }, "/ " + c.max),
+                ),
+              ),
+              h(
+                "div",
+                { className: "row" },
+                h("strong", null, "Total"),
+                h(
+                  "strong",
+                  null,
+                  m.scores.reduce((a, b) => a + (Number(b) || 0), 0) +
+                    " / " +
+                    rubric.reduce((a, b) => a + b.max, 0),
+                ),
+              ),
+              h(
+                Field,
+                { label: "Private audition note" },
+                h("textarea", {
+                  value: m.note,
+                  onChange: (e) => change({ note: e.target.value }),
+                }),
+              ),
+              h(
+                "div",
+                { className: "notice" },
+                "Scores are shown only to staff. Students see their own total.",
+              ),
+              footer("Save audition", () => {
+                if (
+                  m.scores.some(
+                    (s, i) =>
+                      s === "" ||
+                      !Number.isFinite(Number(s)) ||
+                      Number(s) < 0 ||
+                      Number(s) > rubric[i].max,
+                  )
+                ) {
+                  notify(
+                    "Enter a score from 0 to the maximum in every category.",
+                  );
+                  return;
+                }
+                update((d) => {
+                  const s = d.students.find((s) => s.id === m.id);
+                  s.scores = m.scores.map(Number);
+                  s.note = m.note;
+                }, "Audition saved. Regenerate the draft to apply new rankings.");
+                close();
+              }),
+            );
+          }
+          if (m.type === "student") {
+            const s = m.student;
+            const edit = (patch) => change({ student: { ...s, ...patch } });
+            return h(
+              Modal,
+              { title: s.id ? "Edit student" : "Add student", onClose: close },
+              h(
+                "form",
+                {
+                  onSubmit: (e) => {
+                    e.preventDefault();
+                    update((d) => {
+                      if (s.id) {
+                        const old = d.students.find((x) => x.id === s.id);
+                        const changed = d.parts[ensemble][s.id] !== s.section;
+                        old.name = s.name;
+                        old.grade = s.grade;
+                        old.email = s.email;
+                        old.status = s.status;
+                        if (changed) {
+                          d.parts[ensemble][s.id] = s.section;
+                          d.charts[ensemble] = (
+                            d.charts[ensemble] || []
+                          ).filter((c) => c.id !== s.id);
+                        }
+                        d.rosters[ensemble][s.id] = s.status;
+                      } else {
+                        const id =
+                          "BCA-" +
+                          String(
+                            Math.max(
+                              0,
+                              ...d.students.map(
+                                (x) => Number(x.id.replace("BCA-", "")) || 0,
+                              ),
+                            ) + 1,
+                          ).padStart(3, "0");
+                        d.students.push({ ...s, id, instruments: [s.section] });
+                        d.rosters[ensemble][id] = s.status;
+                        d.parts[ensemble][id] = s.section;
+                        if (!d.sectionDefinitions[ensemble].includes(s.section))
+                          d.sectionDefinitions[ensemble].push(s.section);
+                      }
+                      reconcile(d, ensemble);
+                    }, "Student saved. Draft roster and seating updated.");
+                    close();
+                  },
+                },
+                h(Select, {
+                  label: "Ensemble",
+                  value: s.ensemble,
+                  disabled: !!s.id,
+                  onChange: (id) => {
+                    setEnsemble(id);
+                    edit({ ensemble: id });
+                  },
+                  options: data.ensembles.map((e) => ({
+                    value: e.id,
+                    label: e.name,
+                  })),
+                }),
+                h(Field, {
+                  label: "Full name",
+                  value: s.name,
+                  required: true,
+                  maxLength: 80,
+                  onChange: (e) => edit({ name: e.target.value }),
+                }),
+                h(
+                  "div",
+                  { className: "grid cols2" },
+                  h(Select, {
+                    label: "Grade",
+                    value: String(s.grade),
+                    onChange: (v) => edit({ grade: Number(v) }),
+                    options: ["8", "9", "10", "11", "12"],
+                  }),
+                  h(Select, {
+                    label: "Instrument / voice part",
+                    value: s.section,
+                    onChange: (v) => edit({ section: v }),
+                    options: instrumentOptions,
+                  }),
+                ),
+                h(Field, {
+                  label: "Contact email",
+                  type: "email",
+                  value: s.email,
+                  required: true,
+                  onChange: (e) => edit({ email: e.target.value }),
+                }),
+                h(Select, {
+                  label: "Roster decision",
+                  value: s.status,
+                  onChange: (v) => edit({ status: v }),
+                  options: ["Pending", "Accepted", "Removed"],
+                }),
+                s.id &&
+                  h(
+                    "div",
+                    { className: "notice" },
+                    "Changing this roster part updates only this ensemble’s draft. The original audition instrument and scores are retained.",
+                  ),
+                h(
+                  "div",
+                  { className: "actions" },
+                  h(Button, { onClick: close }, "Cancel"),
+                  h(Button, { primary: true, type: "submit" }, "Save student"),
+                ),
+              ),
+            );
+          }
+          if (m.type === "rubric") {
+            return h(
+              Modal,
+              { title: "Instrument-specific rubrics", onClose: close },
+              h(Select, {
+                label: "Instrument group",
+                value: m.group,
+                onChange: (g) =>
+                  change({
+                    group: g,
+                    categories: structuredClone(data.rubrics[g]),
+                  }),
+                options: ["Winds", "Strings", "Percussion", "Voice"],
+              }),
+              m.categories.map((c, i) =>
+                h(
+                  "div",
+                  {
+                    className: "grid",
+                    style: { gridTemplateColumns: "1fr 85px 42px", gap: 10 },
+                    key: i,
+                  },
+                  h(Field, {
+                    label: "Category " + (i + 1),
+                    value: c.name,
+                    onChange: (e) =>
+                      change({
+                        categories: m.categories.map((x, j) =>
+                          j === i ? { ...x, name: e.target.value } : x,
+                        ),
+                      }),
+                  }),
+                  h(Field, {
+                    label: "Maximum",
+                    type: "number",
+                    min: 1,
+                    max: 100,
+                    value: c.max,
+                    onChange: (e) =>
+                      change({
+                        categories: m.categories.map((x, j) =>
+                          j === i ? { ...x, max: Number(e.target.value) } : x,
+                        ),
+                      }),
+                  }),
+                  h(
+                    Button,
+                    {
+                      className: "small danger",
+                      style: { alignSelf: "center" },
+                      "aria-label": "Remove category " + (i + 1),
+                      disabled: m.categories.length <= 1,
+                      onClick: () =>
+                        change({
+                          categories: m.categories.filter((_, j) => j !== i),
+                        }),
+                    },
+                    "✕",
+                  ),
+                ),
+              ),
+              h(
+                Button,
+                {
+                  className: "small",
+                  disabled: m.categories.length >= 8,
+                  onClick: () =>
+                    change({
+                      categories: [
+                        ...m.categories,
+                        { name: "New category", max: 10 },
+                      ],
+                    }),
+                },
+                "Add category",
+              ),
+              h(
+                "div",
+                { className: "notice warning", style: { marginTop: 18 } },
+                "Saving a changed rubric clears existing " +
+                  m.group.toLowerCase() +
+                  " audition scores so totals cannot silently use the old categories. Published seating is retained for review.",
+              ),
+              footer("Save rubric", () => {
+                if (
+                  m.categories.some(
+                    (c) =>
+                      !c.name.trim() || !Number.isInteger(c.max) || c.max < 1,
+                  ) ||
+                  m.categories.reduce((a, b) => a + b.max, 0) !== 100
+                ) {
+                  notify(
+                    "Use named categories with positive whole-number maximums totaling 100.",
+                  );
+                  return;
+                }
+                if (
+                  JSON.stringify(data.rubrics[m.group]) !==
+                  JSON.stringify(m.categories)
+                )
+                  update((d) => {
+                    d.rubrics[m.group] = m.categories;
+                    d.students
+                      .filter((s) => EZModel.group(s.section) === m.group)
+                      .forEach((s) => (s.scores = null));
+                  }, "Rubric saved. Affected auditions need rescoring.");
+                close();
+              }),
+            );
+          }
+          if (m.type === "generate")
+            return h(
+              Modal,
+              {
+                title: chart.length
+                  ? "Regenerate draft seating?"
+                  : "Generate draft seating",
+                onClose: close,
+              },
+              chart.length && h("p", null, "Replace the current draft?"),
+              footer("Generate draft", () => {
+                update(
+                  (d) => (d.charts[ensemble] = EZModel.generate(d, ensemble)),
+                  "Draft generated. Review placements before publishing.",
+                );
+                setSelected([]);
+                close();
+              }),
+            );
+          if (m.type === "remove")
+            return h(
+              Modal,
+              { title: "Remove from this roster?", onClose: close },
+              h(
+                "p",
+                null,
+                "This removes " +
+                  data.students.find((s) => s.id === m.id)?.name +
+                  " from " +
+                  (data.ensembles.find(
+                    (e) =>
+                      e.id ===
+                      data.students.find((s) => s.id === m.id)?.ensemble,
+                  )?.name || "this ensemble") +
+                  " and its draft chart. Their profile and other ensembles are kept.",
+              ),
+              footer("Remove student", () => {
+                setStatus(m.id, "Removed");
+                close();
+              }),
+            );
+          if (m.type === "sections") {
+            const names = [
+              ...new Set([
+                ...(data.sectionDefinitions[ensemble] || []),
+                ...members.map((s) => s.section),
+              ]),
+            ];
+            return h(
+              Modal,
+              { title: "Manage instrument sections", onClose: close },
+              h(
+                "p",
+                { className: "muted" },
+                "Add, rename, or delete an empty section. Reassign students from the roster before deleting an occupied section.",
+              ),
+              h(Select, {
+                label: "Existing section",
+                value: m.section || "",
+                onChange: (value) => change({ section: value, newName: value }),
+                options: [
+                  { value: "", label: "Choose a section" },
+                  ...names.map((x) => ({ value: x, label: x })),
+                ],
+              }),
+              h(Field, {
+                label: "Section name",
+                value: m.newName || "",
+                onChange: (e) => change({ newName: e.target.value }),
+              }),
+              h(
+                "div",
+                {
+                  className: "actions",
+                  style: { justifyContent: "flex-start" },
+                },
+                h(
+                  Button,
+                  {
+                    primary: true,
+                    onClick: () => {
+                      const name = m.newName?.trim();
+                      if (!name || names.includes(name)) {
+                        notify("Enter a new, unique section name.");
+                        return;
+                      }
+                      update(
+                        (d) => d.sectionDefinitions[ensemble].push(name),
+                        "Empty section added to the draft layout.",
+                      );
+                      close();
+                    },
+                  },
+                  "Add section",
+                ),
+                h(
+                  Button,
+                  {
+                    disabled: !m.section,
+                    onClick: () => {
+                      if (
+                        !m.newName?.trim() ||
+                        (m.newName !== m.section &&
+                          names.includes(m.newName.trim()))
+                      ) {
+                        notify("Enter a unique section name.");
+                        return;
+                      }
+                      update((d) => {
+                        d.sectionDefinitions[ensemble] = names.map((n) =>
+                          n === m.section ? m.newName.trim() : n,
+                        );
+                        Object.keys(d.parts[ensemble]).forEach((id) => {
+                          if (d.parts[ensemble][id] === m.section)
+                            d.parts[ensemble][id] = m.newName.trim();
+                        });
+                        (d.charts[ensemble] || []).forEach((c) => {
+                          if (c.section === m.section)
+                            c.section = m.newName.trim();
+                        });
+                      }, "Section renamed in the draft.");
+                      close();
+                    },
+                  },
+                  "Rename section",
+                ),
+                h(
+                  Button,
+                  {
+                    className: "danger",
+                    disabled: !m.section,
+                    onClick: () => {
+                      if (members.some((s) => s.section === m.section)) {
+                        notify(
+                          "This section has students. Reassign them in the roster first.",
+                        );
+                        return;
+                      }
+                      update(
+                        (d) =>
+                          (d.sectionDefinitions[ensemble] = names.filter(
+                            (n) => n !== m.section,
+                          )),
+                        "Empty section deleted.",
+                      );
+                      close();
+                    },
+                  },
+                  "Delete section",
+                ),
+              ),
+            );
+          }
+
+          if (m.type === "instrument")
+            return h(
+              Modal,
+              { title: "Add instrument or voice part", onClose: close },
+              h(Select, {
+                label: "Instrument / voice part",
+                value: m.instrument,
+                onChange: (v) => change({ instrument: v }),
+                options: instrumentOptions,
+              }),
+              footer("Add to profile", () => {
+                if (data.profile.instruments.includes(m.instrument)) {
+                  notify("That instrument is already on your profile.");
+                  return;
+                }
+                update(
+                  (d) => d.profile.instruments.push(m.instrument),
+                  "Instrument added to your profile.",
+                );
+                close();
+              }),
+            );
+          if (m.type === "application") {
+            const target = data.ensembles.find((e) => e.id === m.ensemble),
+              existing = data.applications.find((a) => a.id === m.existing),
+              options = EZModel.availableInstruments(
+                data,
+                m.ensemble,
+                m.existing,
+              );
+            return h(
+              Modal,
+              {
+                title:
+                  (m.existing ? "Edit Registration · " : "Register · ") +
+                  target.name,
+                onClose: close,
+              },
+              h(Select, {
+                label: "Audition Instrument / Voice Part",
+                value: m.instrument,
+                onChange: (instrument) => change({ instrument }),
+                options,
+                disabled: existing?.status === "Accepted",
+              }),
+              h(
+                Field,
+                { label: "Preferences" },
+                h("textarea", {
+                  value: m.note,
+                  maxLength: 1000,
+                  onChange: (e) => change({ note: e.target.value }),
+                  placeholder: "Share any preferences with your director.",
+                }),
+              ),
+              footer(
+                m.existing ? "Save Preferences" : "Submit Registration",
+                () => {
+                  try {
+                    const next = structuredClone(data);
+                    EZModel.register(next, m);
+                    setData(next);
+                    notify(
+                      m.existing
+                        ? "Preferences saved."
+                        : "Audition registration submitted.",
+                    );
+                    close();
+                  } catch (e) {
+                    notify(e.message);
+                  }
+                },
+              ),
+            );
+          }
+          if (m.type === "withdraw")
+            return h(
+              Modal,
+              { title: "Withdraw Registration?", onClose: close },
+              h("p", null, "Withdraw this instrument’s registration?"),
+              footer("Withdraw", () => {
+                try {
+                  const next = structuredClone(data);
+                  EZModel.withdraw(next, m.id);
+                  setData(next);
+                  notify("Registration withdrawn.");
+                  close();
+                } catch (e) {
+                  notify(e.message);
+                }
+              }),
+            );
+          if (m.type === "linkAccount")
+            return h(
+              Modal,
+              { title: "Link Microsoft account", onClose: close },
+              h(
+                "p",
+                null,
+                "Sign in with the Microsoft account you want to add. Your existing EZ-Ensemble profile will be kept.",
+              ),
+              h(
+                "a",
+                { href: m.url, target: "_top", className: "microsoft-link" },
+                "Continue to Microsoft",
+              ),
+            );
+          if (m.type === "ensemble") {
+            const r = m.record,
+              edit = (patch) => change({ record: { ...r, ...patch } });
+            return h(
+              Modal,
+              {
+                title: r.id ? "Edit ensemble" : "Create ensemble",
+                onClose: close,
+              },
+              h(
+                "form",
+                {
+                  onSubmit: (e) => {
+                    e.preventDefault();
+                    if (
+                      !Number.isFinite(r.threshold) ||
+                      r.threshold < 0 ||
+                      r.threshold > 100
+                    ) {
+                      notify("Use a suggested score between 0 and 100.");
+                      return;
+                    }
+                    update((d) => {
+                      if (r.id)
+                        Object.assign(
+                          d.ensembles.find((e) => e.id === r.id),
+                          r,
+                        );
+                      else {
+                        const id = "ensemble-" + Date.now();
+                        d.ensembles.push({ ...r, id });
+                        d.rosters[id] = {};
+                        d.parts[id] = {};
+                        d.sectionDefinitions[id] = [];
+                      }
+                    }, "Ensemble saved.");
+                    close();
+                  },
+                },
+                h(Field, {
+                  label: "Ensemble name",
+                  value: r.name,
+                  required: true,
+                  maxLength: 80,
+                  onChange: (e) => edit({ name: e.target.value }),
+                }),
+                h(
+                  "div",
+                  { className: "grid cols2" },
+                  h(Select, {
+                    label: "Ensemble type",
+                    value: r.kind,
+                    onChange: (v) => edit({ kind: v }),
+                    options: ["Orchestra", "Band", "Choir"],
+                  }),
+                  h(Field, {
+                    label: "Suggested audition score",
+                    type: "number",
+                    min: 0,
+                    max: 100,
+                    value: r.threshold,
+                    onChange: (e) =>
+                      edit({ threshold: Number(e.target.value) }),
+                  }),
+                ),
+                h(
+                  "div",
+                  { className: "grid cols2" },
+                  h(Field, {
+                    label: "Audition date",
+                    type: "date",
+                    value: r.date,
+                    required: true,
+                    onChange: (e) => edit({ date: e.target.value }),
+                  }),
+                  h(Field, {
+                    label: "Time",
+                    type: "time",
+                    value: r.time,
+                    required: true,
+                    onChange: (e) => edit({ time: e.target.value }),
+                  }),
+                ),
+                h(Field, {
+                  label: "Location",
+                  value: r.room,
+                  required: true,
+                  onChange: (e) => edit({ room: e.target.value }),
+                }),
+                h(
+                  "label",
+                  { className: "check" },
+                  h("input", {
+                    type: "checkbox",
+                    checked: r.open,
+                    onChange: (e) => edit({ open: e.target.checked }),
+                  }),
+                  "Open for applications",
+                ),
+                h(
+                  "div",
+                  { className: "actions" },
+                  h(Button, { onClick: close }, "Cancel"),
+                  h(Button, { primary: true, type: "submit" }, "Save ensemble"),
+                ),
+              ),
+            );
+          }
+          return null;
+        }
+        if (!user)
+          return h(
+            "div",
+            { className: "login" },
+            h(
+              "header",
+              { className: "login-story" },
+              h(
+                "div",
+                { className: "brand" },
+                h("span", { className: "mark" }, "♪"),
+                "EZ-Ensemble",
+              ),
+              h(
+                "p",
+                { style: { color: "#fff", fontSize: 14, margin: "12px 0 0" } },
+                "Bergen County Academies · Music Department",
+              ),
+            ),
+            h(
+              "main",
+              { className: "login-main" },
+              h(
+                "div",
+                { className: "login-box" },
+                h("h1", null, "Sign in"),
+                h(
+                  "div",
+                  { className: "role-options" },
+                  h(
+                    Button,
+                    {
+                      className: role === "student" ? "active" : "",
+                      onClick: () => {
+                        setRole("student");
+                        setLoginURL("");
+                      },
+                    },
+                    "Student",
+                  ),
+                  h(
+                    Button,
+                    {
+                      className: role === "teacher" ? "active" : "",
+                      onClick: () => {
+                        setRole("teacher");
+                        setLoginURL("");
+                      },
+                    },
+                    "Teacher",
+                  ),
+                ),
+                authError &&
+                  h(
+                    "div",
+                    { className: "notice warning", role: "alert" },
+                    authError,
+                  ),
+                !window.google?.script?.run
+                  ? h(
+                      "a",
+                      {
+                        href: "https://script.google.com/macros/s/AKfycbxQqzQhhDTYwFN8HAExT7jS7oQfUZTrB_O7DIUeIcsmz8ZZQMUVeI3DB87MWFUqfzl6Ig/exec",
+                        target: "_top",
+                        className: "microsoft-link",
+                      },
+                      "Open EZ-Ensemble to sign in",
+                    )
+                  : loginURL
+                    ? h(
+                        "a",
+                        {
+                          href: loginURL,
+                          target: "_top",
+                          className: "microsoft-link",
+                        },
+                        "Continue to Microsoft",
+                      )
+                    : h(
+                        Button,
+                        {
+                          primary: true,
+                          disabled: busy,
+                          onClick: async () => {
+                            setBusy(true);
+                            setAuthError("");
+                            try {
+                              setLoginURL(await rpc("startSignIn", role));
+                            } catch (e) {
+                              setAuthError(e.message);
+                            } finally {
+                              setBusy(false);
+                            }
+                          },
+                        },
+                        busy ? "Connecting…" : "Sign in with Microsoft",
+                      ),
+                h(
+                  Button,
+                  { onClick: () => enter(role) },
+                  "Preview " +
+                    (role === "teacher" ? "teacher" : "student") +
+                    " view",
+                ),
+              ),
+            ),
+          );
+        const menu = isStaff
+          ? [
+              ["Overview", "home"],
+              ["Auditions", "score"],
+              ["Roster", "users"],
+              ["Seating", "seats"],
+              ["Settings", "settings"],
+            ]
+          : [
+              ["Overview", "home"],
+              ["Ensembles", "music"],
+              ["My results", "score"],
+              ["My profile", "users"],
+            ];
+        return h(
+          "div",
+          { className: "shell" },
+          h(
+            "header",
+            { className: "sidebar" },
+            h(
+              "div",
+              { className: "brand" },
+              h("span", { className: "mark" }, "♪"),
+              "EZ-Ensemble",
+            ),
+            h(
+              "div",
+              { className: "subbrand" },
+              "Bergen County Academies · Music Department",
+            ),
+            h(
+              "nav",
+              { className: "nav", "aria-label": "Main navigation" },
+              menu.map(([name]) =>
+                h(
+                  "button",
+                  {
+                    key: name,
+                    className: page === name ? "active" : "",
+                    "aria-current": page === name ? "page" : undefined,
+                    onClick: () => go(name),
+                  },
+                  titleCase(name),
+                ),
+              ),
+            ),
+          ),
+          h(
+            "div",
+            { className: "workspace" },
+            h(
+              "div",
+              { className: "topbar" },
+              h(
+                "div",
+                { className: "account" },
+                h(
+                  "button",
+                  {
+                    className: "account-name",
+                    onClick: () => go("Account"),
+                    "aria-label": "Account: " + user.name,
+                  },
+                  h(
+                    "span",
+                    { className: "avatar" },
+                    user.name
+                      .split(" ")
+                      .map((n) => n[0])
+                      .slice(0, 2)
+                      .join(""),
+                  ),
+                  h(
+                    "span",
+                    { className: "identity" },
+                    h("strong", null, user.name),
+                  ),
+                ),
+                h(Button, { className: "small", onClick: signOut }, "Log out"),
+              ),
+            ),
+            h(
+              "main",
+              { className: "content" },
+              authError && h("div", { className: "notice warning" }, authError),
+              isStaff &&
+                page === "Seating" &&
+                h(
+                  "div",
+                  {
+                    className: "tabs ensemble-tabs",
+                    "aria-label": "Seating chart ensembles",
+                  },
+                  data.ensembles.map((e) =>
+                    h(
+                      Button,
+                      {
+                        key: e.id,
+                        className: ensemble === e.id ? "active" : "",
+                        "aria-pressed": ensemble === e.id,
+                        onClick: () => {
+                          setEnsemble(e.id);
+                          setSelected([]);
+                          setFilter("All");
+                        },
+                      },
+                      e.name,
+                    ),
+                  ),
+                ),
+              page === "Overview"
+                ? overview()
+                : page === "Account"
+                  ? accountSettings()
+                  : page === "Auditions" && isStaff
+                    ? audition()
+                    : page === "Roster" && isStaff
+                      ? roster()
+                      : page === "Seating" && isStaff
+                        ? seating()
+                        : page === "Ensembles" && !isStaff
+                          ? ensemblesPage()
+                          : page === "My profile" && !isStaff
+                            ? profile()
+                            : page === "My results" && !isStaff
+                              ? results()
+                              : isStaff
+                                ? settings()
+                                : studentOverview(),
+            ),
+          ),
+          modalContent(),
+          toast &&
+            h(
+              "div",
+              { className: "toast", role: "status", "aria-live": "polite" },
+              toast,
+            ),
+        );
+      }
+      ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+    </script>
+  </body>
+</html>
